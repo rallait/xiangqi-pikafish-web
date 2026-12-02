@@ -244,7 +244,8 @@
   .card{background:var(--card-bg);border:1px solid var(--card-border);border-radius:13px;
         padding:14px;box-shadow:var(--card-shadow)}
   .card h3{margin:0 0 10px;font-size:13px;color:var(--card-head);font-weight:600;
-           letter-spacing:2px;text-shadow:var(--card-head-glow)}
+           letter-spacing:2px;text-shadow:var(--card-head-glow);
+           display:flex;align-items:baseline;gap:8px}
   label{font-size:13px;color:var(--label)}
   select,input{background:var(--input-bg);color:var(--input-color);border:1px solid var(--input-border);
                border-radius:8px;padding:6px 9px;font-size:13px;transition:border-color .15s, box-shadow .15s}
@@ -255,8 +256,12 @@
          box-shadow:0 3px 8px rgba(0,0,0,.3)}
   button:hover{border-color:var(--btn-hover-border);color:#fff;transform:translateY(-1px);
                box-shadow:var(--btn-hover-shadow)}
+  /* 浅色主题下 hover 不能白字压浅底 */
+  body[data-theme="ink"] button:hover,
+  body[data-theme="porcelain"] button:hover,
+  body[data-theme="sakura"] button:hover{color:var(--btn-color)}
   button:active{transform:translateY(0)}
-  button.primary{background:var(--primary-bg);border-color:var(--primary-border);
+  button.primary{background:var(--primary-bg);border-color:var(--primary-border);color:#fff;
                  font-weight:600;text-shadow:var(--primary-glow);box-shadow:var(--primary-shadow)}
   button.primary:hover{background:var(--primary-bg-hover)}
   button:disabled{opacity:.45;cursor:not-allowed;transform:none;box-shadow:none}
@@ -264,25 +269,44 @@
   .status .em{color:var(--em);font-weight:600;text-shadow:var(--em-glow)}
   .moves{height:120px;overflow-y:auto;font-size:12.5px;line-height:1.85;color:var(--moves-color);
          font-family:Consolas,monospace;background:var(--moves-bg);border:1px solid var(--moves-border);
-         border-radius:8px;padding:8px}
+         border-radius:8px;padding:8px;transition:height .2s}
+  .moves.empty{height:46px;display:flex;align-items:center;justify-content:center}
   .moves::-webkit-scrollbar{width:8px}
   .moves::-webkit-scrollbar-track{background:transparent}
   .moves::-webkit-scrollbar-thumb{background:var(--moves-thumb);border-radius:4px}
   .moves b{color:var(--moves-strong);font-family:"Microsoft YaHei",sans-serif;text-shadow:var(--moves-strong-glow)}
   .score{font-size:17px;font-weight:700;color:var(--score);text-shadow:var(--score-glow);line-height:1.4}
   .evalbar{position:relative;height:14px;border-radius:7px;overflow:hidden;
-           border:1px solid var(--card-border);background:#39424f;margin-bottom:8px}
+           border:1px solid var(--card-border);background:var(--input-bg);margin-bottom:8px}
   #evalfill{position:absolute;left:0;top:0;bottom:0;width:50%;transition:width .45s ease;
-            background:linear-gradient(90deg,#e05a4a,#c0392b)}
+            background:linear-gradient(90deg,rgba(255,255,255,.10),var(--eval-adv,#c0392b))}
   .evalmid{position:absolute;left:50%;top:0;bottom:0;width:2px;margin-left:-1px;
-           background:rgba(255,255,255,.6)}
+           background:rgba(128,128,128,.55);box-shadow:0 0 0 1px rgba(255,255,255,.12)}
   .evalrow{display:flex;justify-content:space-between;align-items:baseline;margin:0 0 2px}
+  /* 评估走势：最近若干手的We视角兵值 */
+  .trend{display:block;width:100%;height:38px;margin:4px 0 6px;border-radius:7px;
+         background:var(--input-bg);border:1px solid var(--input-border);box-sizing:border-box}
+  .trend .tbase{stroke:var(--input-border);stroke-width:1;stroke-dasharray:3 3;
+                vector-effect:non-scaling-stroke}
+  .trend .tarea{opacity:.16}
+  .trend .tline{fill:none;stroke-width:1.8;stroke-linejoin:round;stroke-linecap:round}
+  .trend .tdot{stroke:none}
   .small{font-size:11.5px;color:var(--small);line-height:1.7;word-break:break-all}
-  .pvs{font-family:Consolas,monospace;font-size:11.5px;color:var(--pvs);line-height:1.8;word-break:break-all}
+  .pvs{font-family:Consolas,monospace;font-size:11.5px;color:var(--pvs);line-height:1.8;word-break:break-all;
+       max-height:186px;overflow-y:auto;padding-right:2px}
   .cand{cursor:pointer;padding:1px 5px;margin:0 -5px;border-radius:6px;transition:background .15s}
   .cand:hover{background:rgba(255,255,255,.09)}
+  body[data-theme="ink"] .cand:hover,
+  body[data-theme="porcelain"] .cand:hover,
+  body[data-theme="sakura"] .cand:hover{background:rgba(0,0,0,.06)}
   .cand.picked{color:#7ee7a2}
   body[data-theme="wood"] .cand.picked{color:#b8903f}
+  /* 候选评分条：红段越长=We越优，蓝段越长=They越优 */
+  .cbar{display:block;height:5px;border-radius:3px;background:rgba(128,128,128,.22);
+        overflow:hidden;margin:2px 0 4px}
+  .cfill{display:block;height:100%;border-radius:3px;transition:width .35s ease}
+  .clabel{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap}
+  .cline{margin:5px 0}
   .tip{font-size:11.5px;color:var(--tip);line-height:1.75}
   .lastmove-pulse{transform-box:fill-box;transform-origin:center;animation:pulse 900ms ease-out 2}
   @keyframes pulse{
@@ -300,16 +324,57 @@
   @keyframes shatter{to{opacity:0;transform:translate(var(--dx),var(--dy)) scale(.15)}}
   .capghost{transform-box:fill-box;transform-origin:center;animation:capfade .5s ease-out forwards}
   @keyframes capfade{to{opacity:0;transform:scale(1.8)}}
-  /* ---- A5 落点涟漪冲击波（双方落子通用） ---- */
-  .ripple{transform-box:fill-box;transform-origin:center;animation:ripplefx .55s ease-out forwards}
+  /* ---- FX 强度三档 ---- */
+  body[data-fx="off"] .ripple,
+  body[data-fx="off"] .chkpulse,
+  body[data-fx="off"] .fxtra{ display:none !important }
+  body[data-fx="low"] .ripple{ animation-duration:.35s }
+  body[data-fx="low"] .ripple.r2{ animation-duration:.45s; animation-delay:.08s }
+  body[data-fx="low"] .chkpulse{ animation-duration:1.6s; animation-iteration-count:1 }
+  body[data-fx="low"] .fxtra{ animation-duration:.35s !important }
+  /* ---- A5 落点涟漪（base） ---- */
+  .ripple{transform-box:fill-box;transform-origin:center;animation:ripplefx .55s ease-out forwards;pointer-events:none}
   .ripple.r2{animation-delay:.13s;animation-duration:.65s}
   @keyframes ripplefx{0%{transform:scale(.45);opacity:.95}100%{transform:scale(2.35);opacity:0}}
-  /* ---- A6 被将军方老将红圈脉冲 ---- */
-  .chkpulse{transform-box:fill-box;transform-origin:center;
-    animation:chkping 1s ease-out infinite;filter:drop-shadow(0 0 6px rgba(255,45,85,.9))}
-  @keyframes chkping{0%{transform:scale(.92);opacity:1}70%{transform:scale(1.26);opacity:.3}
-    100%{transform:scale(1.42);opacity:0}}
-  /* ---- A2 将军/绝杀全屏横幅 ---- */
+  /* ---- A6 将军圈变体 ---- */
+  .chkpulse{transform-box:fill-box;transform-origin:center;animation:chkping 1s ease-out infinite;pointer-events:none}
+  @keyframes chkping{0%{transform:scale(.92);opacity:1}70%{transform:scale(1.26);opacity:.3}100%{transform:scale(1.42);opacity:0}}
+  .chkspin{animation:chkspin 1.4s linear infinite;transform-origin:center}
+  @keyframes chkspin{0%{transform:rotate(0) scale(.95);opacity:1}50%{opacity:.6}100%{transform:rotate(360deg) scale(1.4);opacity:0}}
+  .chksoft{animation:chksoft 1.8s ease-in-out infinite;transform-origin:center}
+  @keyframes chksoft{0%,100%{transform:scale(.95);opacity:.85}50%{transform:scale(1.2);opacity:.25}}
+  .chkglow{animation:chkglow 1s ease-out infinite;transform-origin:center;filter:drop-shadow(0 0 8px currentColor)}
+  @keyframes chkglow{0%{transform:scale(.9);opacity:1}100%{transform:scale(1.5);opacity:0}}
+  /* ---- 额外元素（射线/花瓣/三角） ---- */
+  .fxtra{pointer-events:none;transform-box:fill-box;transform-origin:center}
+  .fxtra.ray{animation:rayfx .6s ease-out forwards}
+  @keyframes rayfx{0%{transform:scale(.2);opacity:.9}100%{transform:scale(2.2);opacity:0}}
+  .fxtra.petal{animation:petalfx .7s cubic-bezier(.3,.7,.6,1) forwards}
+  @keyframes petalfx{0%{opacity:.9;transform:translate(0,0) rotate(0) scale(.6)}100%{opacity:0;transform:translate(var(--dx),var(--dy)) rotate(var(--rot)) scale(1)}}
+  .fxtra.tri{animation:trisfx .65s ease-out forwards}
+  @keyframes trisfx{0%{opacity:.9;transform:scale(.4)}100%{opacity:0;transform:scale(2.1) rotate(120deg)}}
+  .fxtra.splash{animation:splashfx .7s ease-out forwards}
+  @keyframes splashfx{0%{opacity:.8;transform:scale(.3);filter:blur(0)}100%{opacity:0;transform:scale(1.9);filter:blur(2px)}}
+  /* ===== 主题差异化涟漪样式 ===== */
+  /* cyber：霓虹发光 + 射线 */
+  body[data-theme="cyber"] .ripple{filter:drop-shadow(0 0 6px currentColor)}
+  body[data-theme="cyber"] .ripple.r2{stroke-dasharray:4 3;filter:drop-shadow(0 0 10px currentColor)}
+  /* wood：虚线木纹 */
+  body[data-theme="wood"] .ripple.r2{stroke-dasharray:2 5;stroke-linecap:round;opacity:.75}
+  /* jade：翡翠三角波（r2 用 stroke-dasharray 做三角脉冲） */
+  body[data-theme="jade"] .ripple.r2{stroke-dasharray:9 2;filter:drop-shadow(0 0 6px currentColor)}
+  /* ink：墨滴扩散（r2 模糊 + 波浪） */
+  body[data-theme="ink"] .ripple.r2{stroke-dasharray:5 3;stroke-width:1.5;opacity:.85}
+  /* porcelain：青花水波 */
+  body[data-theme="porcelain"] .ripple.r2{stroke-dasharray:7 2 3 2;stroke-width:1.5}
+  /* nocturne：紫色闪烁 + 偏移脉冲 */
+  body[data-theme="nocturne"] .ripple{animation-timing-function:cubic-bezier(.2,.8,.4,1);filter:drop-shadow(0 0 8px currentColor)}
+  body[data-theme="nocturne"] .ripple.r2{stroke-dasharray:3 4;filter:hue-rotate(15deg) drop-shadow(0 0 10px currentColor)}
+  /* gold：金光双层（r2 更细更亮） */
+  body[data-theme="gold"] .ripple.r2{stroke-width:1.5;opacity:.85;filter:drop-shadow(0 0 8px currentColor)}
+  /* sakura：粉色柔光圈 + r2 细虚线 */
+  body[data-theme="sakura"] .ripple.r2{stroke-dasharray:2 4;opacity:.7}
+  /* ---- A2 将军/Checkmate全屏横幅 ---- */
   #fxbanner{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;
     pointer-events:none;z-index:999;opacity:0}
   #fxbanner.show{animation:bannerfx 1.5s ease-out forwards}
@@ -326,7 +391,7 @@
   .captured .lbl{font-size:11px;color:var(--small);font-family:"Microsoft YaHei",sans-serif;margin-right:2px}
   .captured b{font-weight:700}
   .capR{color:#e05a4a}.capB{color:#8fa3b8}
-  /* ---- A4 主题背景微动效（赛博霓虹 / 暗夜紫罗） ---- */
+  /* ---- A4 主题背景微Effects（Cyber Neon / Nocturne Violet） ---- */
   body[data-theme="cyber"]::before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;
     background:radial-gradient(55% 45% at 18% 12%,rgba(0,229,255,.08),transparent 62%),
                radial-gradient(48% 42% at 84% 86%,rgba(255,45,85,.07),transparent 60%),
@@ -340,14 +405,174 @@
                repeating-linear-gradient(90deg,rgba(167,139,250,.025) 0 1px,transparent 1px 46px);
     animation:bgflow 16s ease-in-out infinite alternate}
   @keyframes bgflow{from{transform:translate(0,0) scale(1)}to{transform:translate(-2.5%,2%) scale(1.05)}}
+  /* ===== Setup Position ===== */
+  #setupMask{position:fixed;right:12px;bottom:12px;z-index:1000;display:none;
+    width:min(430px,calc(100vw - 24px));pointer-events:none}
+  #setupMask.on{display:block}
+  .set-box{pointer-events:auto;width:100%;max-height:calc(100vh - 24px);display:flex;flex-direction:column;gap:8px;padding:12px;
+    border-radius:14px;background:var(--card-bg);border:1px solid var(--card-border);box-shadow:var(--card-shadow);
+    overflow:auto;backdrop-filter:blur(8px)}
+  .set-head{display:flex;align-items:center;gap:8px;cursor:move;user-select:none}
+  .set-head h3{margin:0;font-size:15px;font-weight:600;color:var(--status);letter-spacing:.05em}
+  .set-head .grow{flex:1}
+  .set-head .set-x{cursor:pointer}
+  .set-x{width:28px;height:28px;padding:0;line-height:1;font-size:16px}
+  .set-body{display:flex;flex-direction:column;gap:10px;min-height:0;overflow:auto;padding:6px 4px}
+  .set-tip{font-size:12px;line-height:1.7;color:var(--tip);padding:8px 10px;background:var(--moves-bg,transparent);border-radius:8px;border:1px solid var(--input-border)}
+  .set-tip kbd{display:inline-block;padding:0 5px;margin:0 2px;font-size:11px;background:var(--input-bg);border:1px solid var(--input-border);border-radius:4px;font-family:monospace;color:var(--input-color)}
+  .set-parts{display:flex;gap:14px}
+  .set-col{flex:1;display:flex;flex-direction:column;gap:6px}
+  .set-col h4{margin:0;font-size:12px;color:var(--small,var(--tip));font-weight:500}
+  .set-parts .pieces{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}
+  .set-piece{width:40px;height:40px;border-radius:50%;cursor:pointer;user-select:none;display:flex;align-items:center;justify-content:center;font-family:"KaiTi","STKaiti","Microsoft YaHei",serif;font-weight:700;font-size:18px;border:2px solid transparent;transition:transform .12s,box-shadow .12s}
+  .set-piece.red{color:#e0564a;background:var(--board-piece-red-bg,#fff8f0);border-color:#c94636}
+  .set-piece.blk{color:#1a2a3a;background:var(--board-piece-blk-bg,#f0f4f8);border-color:#3a4a5a}
+  .set-piece.cur{transform:scale(1.08);box-shadow:0 0 0 2px var(--accent)}
+  .set-piece:hover{transform:scale(1.05)}
+  .set-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+  .set-fen{display:flex;gap:6px;align-items:center}
+  .set-fen input{flex:1;background:var(--input-bg);color:var(--input-color);border:1px solid var(--input-border);border-radius:6px;padding:4px 8px;font-size:12px;font-family:monospace}
+  .set-fen button{font-size:12px;padding:3px 10px}
+  .set-foot{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+  .set-foot label{display:flex;align-items:center;gap:5px;font-size:12.5px;color:var(--label,var(--small))}
+  .set-foot select{background:var(--input-bg);color:var(--input-color);border:1px solid var(--input-border);border-radius:6px;padding:2px 6px;font-size:12.5px}
+  .set-foot .grow{flex:1}
+  /* 摆谱模式下棋盘提示 */
+  body[data-setup="on"] #board{cursor:crosshair}
+  body[data-setup="on"] .setup-hint{display:block}
+  .setup-hint{display:none;margin-top:4px;font-size:12px;color:var(--accent);text-align:center}
+  /* 右键放棋子浮层 */
+  #pieceMenu{position:fixed;z-index:2000;display:none;background:var(--card-bg);border:1px solid var(--card-border);border-radius:8px;padding:6px;box-shadow:var(--card-shadow);gap:4px;flex-wrap:wrap;max-width:220px}
+  #pieceMenu.on{display:flex}
+  #pieceMenu button{padding:4px 8px;font-size:12px;border-radius:5px;cursor:pointer;border:1px solid var(--input-border);background:var(--input-bg);color:var(--input-color)}
+  #pieceMenu button:hover{border-color:var(--accent);color:var(--accent)}
+  #pieceMenu .sep{width:100%;height:1px;background:var(--input-border);margin:3px 0}
+  #pieceMenu button.danger{color:#e0564a;border-color:#c94636}
+
+  /* ===== 主题色卡选择器 ===== */
+  .theme-grid{display:grid;grid-template-columns:repeat(8,1fr);gap:5px}
+  .tchip{position:relative;width:100%;aspect-ratio:1/1;padding:0;border:0;background:none;
+         box-shadow:none;border-radius:50%;cursor:pointer;
+         transition:transform .16s ease}
+  .tchip:hover{transform:translateY(-2px) scale(1.05)}
+  .tchip:active{transform:translateY(0) scale(.98)}
+  .tprev{position:absolute;inset:0;border-radius:50%;overflow:hidden;
+         box-shadow:inset 0 0 0 1px rgba(0,0,0,.16),inset 0 -3px 5px rgba(0,0,0,.22),
+                    inset 0 2px 4px rgba(255,255,255,.28)}
+  .tchip.on .tprev{box-shadow:0 0 0 2px var(--input-bg),0 0 0 4px var(--accent),
+                   inset 0 0 0 1px rgba(0,0,0,.16),inset 0 -3px 5px rgba(0,0,0,.22)}
+  .tprev i{position:absolute;top:50%;left:50%;width:9px;height:9px;margin:-4.5px 0 0 -4.5px;
+           border-radius:50%;box-shadow:0 1px 2px rgba(0,0,0,.4)}
+  .tprev .pr{transform:translate(-5px,-1px)}
+  .tprev .pb{transform:translate(5px,1px)}
+  .tname{display:none}
+  .theme-cap{margin:9px 0 0;font-size:12px;color:var(--label);letter-spacing:.08em;
+             text-align:center}
+  .theme-cap b{color:var(--accent);font-weight:600}
+
+  /* ===== 棋子/落点Effects ===== */
+  .pc{transition:filter .16s ease}
+  .pc:hover{filter:brightness(1.06)}
+  .pc.selp{transform:translateY(-3px);filter:drop-shadow(0 6px 7px rgba(0,0,0,.35))}
+  .hint{animation:hintBreathe 1.7s ease-in-out infinite}
+  @keyframes hintBreathe{0%,100%{opacity:.55}50%{opacity:1}}
+  .pc.slide{transition:transform .3s cubic-bezier(.18,.9,.3,1.12)}
+  /* 摆谱拖动：原位置棋子压暗，克隆影子跟随光标 */
+  body[data-setup="on"] #board{touch-action:none;cursor:grab}
+  .pc.dragsrc{opacity:.26}
+  .dragghost{pointer-events:none;opacity:.96;
+             filter:drop-shadow(0 9px 9px rgba(0,0,0,.42));cursor:grabbing}
+  body[data-setup="on"] .pc{cursor:grab}
+  body[data-setup="on"] .pc.dragsrc{cursor:grabbing}
+  #board{animation:boardIn .5s ease-out both}
+  @keyframes boardIn{from{opacity:0;transform:translateY(8px) scale(.985)}to{opacity:1;transform:none}}
+  body[data-thinking="1"] .boardbox{outline:2px solid transparent;outline-offset:5px;
+      animation:thinkPulse 1.9s ease-in-out infinite}
+  @keyframes thinkPulse{0%,100%{outline-color:transparent}50%{outline-color:var(--accent)}}
+
+  /* ===== 棋谱当前步高亮 / 回看 ===== */
+  .moves .mv{padding:1px 3px;border-radius:5px;transition:background .15s;
+             cursor:pointer;display:inline-block}
+  .moves .mv:hover{background:var(--input-bg)}
+  .moves .mv.cur{background:var(--moves-strong,#c0392b);color:var(--moves-bg,#fff);
+                 box-shadow:0 1px 4px rgba(0,0,0,.18)}
+  .moves .mv.cur b{color:inherit}
+  .moves .mv.rev{background:var(--accent);color:#fff;box-shadow:0 0 0 2px var(--input-bg)}
+  .moves .mv.rev b{color:inherit}
+
+  /* ===== 对局操作卡 / 设置折叠 ===== */
+  .card-play{padding-bottom:12px}
+  .card-play .status{margin-bottom:2px}
+  .card-play .turnhint{margin-bottom:10px}
+  .row.btns{gap:8px;margin:0 0 8px}
+  .row.btns:last-child{margin-bottom:0}
+  .row.btns button{flex:1;min-width:0;padding:8px 6px;white-space:nowrap}
+  .setgroup{padding:0}
+  .setgroup>summary{list-style:none;cursor:pointer;padding:12px 14px;font-size:13px;
+    color:var(--card-head);font-weight:600;display:flex;align-items:center;gap:8px;
+    border-radius:13px;user-select:none}
+  .setgroup>summary::-webkit-details-marker{display:none}
+  .setgroup>summary::before{content:"▸";font-size:11px;color:var(--small);
+    transition:transform .18s;display:inline-block}
+  .setgroup[open]>summary::before{transform:rotate(90deg)}
+  .setgroup[open]>summary{border-bottom:1px solid var(--card-border);border-radius:13px 13px 0 0}
+  .setgroup .sum-note{margin-left:auto;font-weight:400;font-size:11px;color:var(--small);
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .setgroup>*:not(summary){margin:0 14px}
+  .setgroup>*:not(summary):first-of-type{margin-top:12px}
+  .setgroup>*:not(summary):last-child{margin-bottom:14px}
+  .h3-note{margin-left:auto;font-size:11px;font-weight:400;color:var(--small)}
+  .mini{padding:2px 8px;font-size:11px;border-radius:6px;margin-left:6px;box-shadow:none}
+
+  /* ===== 回看提示条 ===== */
+  .review{display:flex;align-items:center;gap:8px;margin-bottom:8px;padding:6px 8px;
+    border-radius:8px;background:var(--input-bg);border:1px solid var(--input-border);
+    font-size:11.5px;color:var(--small)}
+  .review[hidden]{display:none}
+  .review span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .review button{padding:2px 8px;font-size:11.5px;border-radius:6px}
+
+  /* ===== 吃子图标 ===== */
+  .captured .capicon{display:inline-flex;align-items:center;justify-content:center;
+    width:20px;height:20px;border-radius:50%;font-size:12px;line-height:20px;
+    padding-bottom:1px;margin-right:3px;border:1.2px solid currentColor;
+    font-family:"KaiTi",serif;font-weight:700;vertical-align:-5px;box-sizing:border-box}
+
+  /* ===== 标题书法感 ===== */
+  .title b{font-family:"KaiTi","STKaiti","Microsoft YaHei",serif;font-weight:700}
+
+  /* 781–960px（延伸到 1000px）：原本棋盘 560 + 面板 335 会横向溢出，改让棋盘收缩 */
+  @media (max-width:1000px) and (min-width:781px){
+    .wrap{gap:14px;padding:14px}
+    .boardbox{max-width:560px}
+    .panel{width:300px}
+    #board{width:min(560px,calc(100vw - 390px));height:auto}
+  }
+  @media (max-width:780px){
+    .wrap{padding:8px;gap:10px}
+    .boardbox{width:100%;max-width:100%;box-sizing:border-box;padding:10px}
+    #board{width:100%;height:auto}
+    .panel{width:100%;max-width:100%;box-sizing:border-box}
+    .card{box-sizing:border-box}
+    .title{font-size:13px;margin-bottom:8px}
+    .theme-grid{grid-template-columns:repeat(8,1fr)}
+    .row.btns button{flex:1 1 30%;padding:8px 4px;font-size:12px}
+    .setgroup>summary{padding:11px 12px}
+    .setgroup>*:not(summary){margin:0 12px}
+  }
+  @media (prefers-reduced-motion:reduce){
+    .hint,#board,.boardbox{animation:none!important}
+    .pc{transition:none}
+  }
 </style>
 </head>
 <body>
 <div id="fxbanner"></div>
 <div class="wrap">
   <div class="boardbox">
-    <p class="title"><b>Xiangqi</b> · Pikafish 2026-09-06 · Local &amp; Offline</p>
+    <p class="title"><b>Xiangqi</b> · Pikafish 2026-09-06 · Local & Offline</p>
     <svg id="board" width="560" height="620" viewBox="0 0 560 620"></svg>
+    <div class="setup-hint">Setup mode: pick a piece tool → click a square; right-click empty = add; right-click a piece = delete; drag = move.<kbd>E</kbd>clear <kbd>N</kbd>start <kbd>S</kbd>play</div>
     <div class="captured">
       <span class="grp"><span class="lbl">AI captures</span><span id="capAI"><span class="lbl">—</span></span></span>
       <span class="grp"><span class="lbl">Your captures</span><span id="capHuman"><span class="lbl">—</span></span></span>
@@ -355,30 +580,44 @@
   </div>
 
   <div class="panel">
-    <div class="card">
-      <h3>Game</h3>
+    <div class="card card-play">
+      <div class="status" id="status">Click "New Game" to start</div>
+      <div class="turnhint" id="lasthint">—</div>
+      <div class="row btns">
+        <button class="primary" id="newgame">New Game</button>
+        <button id="undo">Undo</button>
+      </div>
+      <div class="row btns">
+        <button id="analyze">Analyze</button>
+        <button id="stop" disabled title="Stop the AI's current search">Stop</button>
+        <button id="opensetup" title="Setup: pick pieces onto the board, right-click to delete, drag to move">Setup Position</button>
+      </div>
+    </div>
+
+    <details class="card setgroup">
+      <summary>Game Settings<span class="sum-note">Side · Level · Opening · Theme</span></summary>
       <div class="row">
-        <label>I play</label>
+        <label>Play as</label>
         <select id="side">
           <option value="red">Red (first)</option>
           <option value="black">Black (second)</option>
         </select>
-        <label>Difficulty</label>
+        <label>Level</label>
         <select id="level">
           <option value="1">Beginner</option>
           <option value="2">Easy</option>
-          <option value="3">Medium</option>
-          <option value="4" selected>Hard</option>
+          <option value="3">Intermediate</option>
+          <option value="4" selected>Advanced</option>
           <option value="5">Master</option>
         </select>
       </div>
       <div class="row">
-        <label>Opening style</label>
+        <label>Opening</label>
         <select id="book" style="flex:1">
-          <option value="none">None (engine's best)</option>
+          <option value="none">Free (engine best)</option>
           <option value="zhongpao">Central Cannon</option>
-          <option value="leigong">Thunder Cannons (stacked center)</option>
-          <option value="dianpao">Stacked Cannons (retreat, in palace)</option>
+          <option value="leigong">Thunder Cannon (stacked center)</option>
+          <option value="dianpao">Stacked Cannons (center)</option>
           <option value="xianren">Immortal's Guidance</option>
           <option value="feixiang">Elephant Opening</option>
           <option value="guogong">Palace Cannon</option>
@@ -388,57 +627,104 @@
           <option value="bagua">Bagua Defense (full guard)</option>
         </select>
       </div>
-      <div class="tip" style="margin:-4px 0 8px">For the first 6 rounds the AI picks the best move within the chosen opening's move set, adapting to your replies.</div>
-      <div class="row">
-        <label>Theme</label>
-        <select id="theme" style="flex:1">
-          <option value="cyber">Cyber Neon</option>
-          <option value="wood">Classic Wood</option>
-          <option value="jade">Jade &amp; Gold</option>
-          <option value="ink">Ink Wash</option>
-          <option value="porcelain">Blue Porcelain</option>
-          <option value="nocturne">Nocturne Violet</option>
-          <option value="gold">Obsidian Gold</option>
-          <option value="sakura">Sakura Snow</option>
-        </select>
+      <div class="tip" style="margin:-4px 0 8px">For the first 6 rounds the AI picks the best move within the chosen opening, adapting to your replies.</div>
+      <div>
+        <div class="row" style="margin-bottom:6px"><label>Theme</label></div>
+        <div class="theme-grid" id="theme"></div>
+        <div class="theme-cap" id="themeName"></div>
       </div>
-      <div class="row">
-        <button class="primary" id="newgame">New Game</button>
-        <button id="undo">Undo</button>
-        <button id="analyze">Analyze</button>
-      </div>
-      <div class="row">
+      <div class="row" style="gap:14px">
         <label class="sw"><input type="checkbox" id="sound" checked> Sound FX</label>
+        <label class="sw" style="gap:6px">Effects
+          <select id="fx" style="background:var(--input-bg);color:var(--input-color);border:1px solid var(--input-border);border-radius:5px;padding:1px 4px;font-size:12px">
+            <option value="off">Off</option>
+            <option value="low">Low</option>
+            <option value="high" selected>High</option>
+          </select>
+        </label>
       </div>
-      <div class="row"><span class="turnhint" id="lasthint">—</span></div>
-      <div class="status" id="status">Click "New Game" to start</div>
+    </details>
+<div id="setupMask">
+  <div class="set-box">
+    <div class="set-head">
+      <h3>Setup Position · Edit Board</h3>
+      <span class="grow"></span>
+      <button class="set-x" id="setupClose" title="Close">×</button>
     </div>
+    <div class="set-body">
+      <div class="set-tip">
+        <b>In setup mode:</b><br>
+        · pick a piece below (red/black × 7), then click a square to place<br>
+        · right-click empty = quick add (menu) · right-click a piece = delete<br>
+        · drag a piece to any square<br>
+        · shortcuts <kbd>E</kbd> clear <kbd>N</kbd> standard start <kbd>S</kbd> play <kbd>Esc</kbd> exit
+      </div>
+      <div class="set-parts">
+        <div class="set-col">
+          <h4>Red</h4>
+          <div class="pieces" id="setPiecesRed"></div>
+        </div>
+        <div class="set-col">
+          <h4>Black</h4>
+          <div class="pieces" id="setPiecesBlk"></div>
+        </div>
+      </div>
+      <div class="set-actions">
+        <button id="setupEmpty">Clear board</button>
+        <button id="setupStd">Standard start</button>
+        <button id="setupCur">Start from current position</button>
+      </div>
+      <div class="set-fen">
+        <input type="text" id="setupFen" placeholder="Or paste a FEN string, e.g. rnbakabnr/9/1c5c1/p1p1p1p1p/9/9/P1P1P1P1P/1C5C1/9/RNBAKABNR w - - 0 1">
+        <button id="setupFenBtn">Import FEN</button>
+      </div>
+    </div>
+    <div class="set-foot">
+      <label>Play as
+        <select id="setupSide"><option value="red">Red</option><option value="black">Black</option></select>
+      </label>
+      <label>Who moves first
+        <select id="setupTurn"><option value="red">Red</option><option value="black">Black</option></select>
+      </label>
+      <span class="grow"></span>
+      <button id="setupCancel">Cancel</button>
+      <button class="primary" id="setupApply">Start game</button>
+    </div>
+  </div>
+</div>
+<div id="pieceMenu"></div>
 
     <div class="card">
       <h3>Evaluation</h3>
       <div class="small" style="display:flex;justify-content:space-between">
-        <span style="color:#e05a4a">■ Us (AI)</span><span style="color:#9aa7b8">Opponent ■</span>
+        <span style="color:var(--eval-adv,#e05a4a)">■ Us (AI)</span>
+        <span style="color:var(--eval-dis,#9aa7b8)">Opponent ■</span>
       </div>
       <div class="evalbar"><div id="evalfill"></div><div class="evalmid"></div></div>
       <div class="evalrow">
         <span class="score" id="score">—</span>
         <span class="small" id="meta">Depth —</span>
       </div>
+      <svg class="trend" id="evalTrend" viewBox="0 0 260 38" preserveAspectRatio="none"></svg>
       <div class="small" id="evalnote"></div>
       <div class="pvs" id="pvs">No analysis yet</div>
     </div>
 
     <div class="card">
-      <h3>Moves</h3>
+      <h3>Moves<span class="h3-note">click any move to review</span><button id="exportMoves" class="mini" title="Export current game record as text">Export</button></h3>
+      <div class="review" id="reviewBar" hidden>
+        <span id="reviewText">Reviewing</span>
+        <button id="reviewExit">Back to live</button>
+      </div>
       <div class="moves" id="moves">—</div>
     </div>
 
-    <div class="card">
-      <h3>Help</h3>
-      <div class="tip">Click your piece to select it (legal targets are shown), then click a target square to move.<br>
-      The AI plays stronger over time: 1.3&times; thinking time in the middlegame, 1.6&times; in endgame grinds; after repeated checks it deliberately varies &mdash; it never violates the perpetual-check rule.<br>
-      This page talks only to the engine on your machine &mdash; fully offline, no network needed.</div>
-    </div>
+    <details class="card setgroup">
+      <summary>Help & Tips</summary>
+      <div class="tip">Click your piece to select it (legal targets shown), then click a target square.<br>
+      The AI gets stronger over time: 1.3× in the middlegame, 1.6× in endgame grinds; after repeated checks it deliberately varies its plan and never violates the perpetual-check rule.<br>
+      This page talks only to the local engine — fully offline.</div>
+    </details>
   </div>
 </div>
 
@@ -452,6 +738,9 @@ const CHAR = { K:"帥", A:"仕", B:"相", N:"傌", R:"俥", C:"炮", P:"兵",
                k:"將", a:"士", b:"象", n:"馬", r:"車", c:"砲", p:"卒" };
 const NAME = { K:"帅", A:"仕", B:"相", N:"马", R:"车", C:"炮", P:"兵",
                k:"将", a:"士", b:"象", n:"马", r:"车", c:"炮", p:"卒" };
+// 战果小图标用简体字（繁体在 11px 下糊成一团）
+const CAP_CHAR = { K:"帅", A:"仕", B:"相", N:"马", R:"车", C:"炮", P:"兵",
+                   k:"将", a:"士", b:"象", n:"马", r:"车", c:"炮", p:"卒" };
 const CN_NUM = ["零","一","二","三","四","五","六","七","八","九"];
 
 /* ================= 音效（Web Audio 合成，无需音频文件，完全离线） ================= */
@@ -496,7 +785,7 @@ const sideOf = t => isRed(t) ? RED : BLK;
 const other = s => s === RED ? BLK : RED;
 const colOf = i => i % 9, rowOf = i => Math.floor(i / 9);
 
-/* ================= 开局套路（着法集合，见招拆招） =================
+/* ================= Opening（着法集合，见招拆招） =================
    每个套路给出一批"合套路"的着法，AI 每步只在这批里挑当前局面的最优手，
    所以对手怎么应，它就在套路内相应调整，而不是照单走死板序列。 */
 const BOOK = {
@@ -504,14 +793,16 @@ const BOOK = {
     keyRed:["h2e2"], keyBlack:["h9g7","b9c7"],
     red:  ["h2e2","h0g2","b0c2","i0h0","a0b0"],
     black:["h7e7","b7e7","h9g7","b9c7","i9h9","a9b9"] },
-  leigong: { name:"Thunder Cannons",
+  leigong: { name:"Thunder Cannon",
+    keyRed:["h2e2"], keyBlack:["h7e7"],
+    seqRed:["h2e2","b2b1","b1e1"],
+    seqBlack:["h7e7","b7b8","b8e8"],
+    red:  ["h2e2","b2b1","b1e1","b0c2","h0g2"],
+    black:["h7e7","b7b8","b8e8","b9c7","h9g7"] },
+  dianpao: { name:"Stacked Cannons",
     keyRed:["h2e2"], keyBlack:["h7e7"],
     red:  ["h2e2","b2b4","b4e4","b0c2","h0g2"],
     black:["h7e7","b7b5","b5e5","b9c7","h9g7"] },
-  dianpao: { name:"Stacked Cannons",
-    keyRed:["b2b1"], keyBlack:["b7b8"],
-    red:  ["b2b1","b1e1","h2e2"],
-    black:["b7b8","b8e8","h7e7"] },
   xianren: { name:"Immortal's Guidance",
     keyRed:["c3c4","g3g4"], keyBlack:["g6g5","c6c5"],
     red:  ["c3c4","g3g4","b0c2","h0g2","a0b0","i0h0"],
@@ -544,6 +835,7 @@ const BOOK = {
 const BOOK_PLIES = 12;   // 前 6 回合（双方各 6 步）内按套路
 
 function themeSignature() {
+  if (importedGame) return null;
   const key = document.getElementById("book").value;
   if (key === "none") return null;
   const entry = BOOK[key];
@@ -564,6 +856,7 @@ function themeSignature() {
 }
 
 function themeCandidates() {
+  if (importedGame) return null;
   const key = document.getElementById("book").value;
   if (key === "none") return null;
   if (moveList.length >= BOOK_PLIES) return null;
@@ -571,6 +864,17 @@ function themeCandidates() {
   if (!entry) return null;
   const aiSide = other(humanSide);
   const aiMoved = moveList.some(m => m.byAI);
+  // 固定序列：套路有 seqRed/seqBlack 时，AI 前 N 手强制按序列走（飞刀/陷阱必备）
+  const aiMoves = moveList.filter(m => m.byAI).length;
+  const seq = aiSide === RED ? entry.seqRed : entry.seqBlack;
+  if (seq && aiMoves < seq.length) {
+    const uci = seq[aiMoves];
+    const from = idx(FILES.indexOf(uci[0]), +uci[1]);
+    const to = idx(FILES.indexOf(uci[2]), +uci[3]);
+    const p = board[from];
+    if (p && sideOf(p) === aiSide && legalMovesFrom(board, from, aiSide).some(m => m.to === to))
+      return { allow: [uci], name: entry.name, seq: true };
+  }
   // AI 全局第一手锁定招牌着法，保证"像这个开局"，而不是一上来就挑分最高的散手
   let vocab = aiSide === RED ? entry.red : entry.black;
   if (!aiMoved) {
@@ -596,15 +900,40 @@ function themeCandidates() {
 /* ================= 棋盘状态 ================= */
 let board = [];
 let turn = RED;
+let firstTurn = RED;    // 本局先走方：摆谱可设黑先，手数奇偶必须按它判断而不是固定红先
 let humanSide = RED;
-let flipped = false;   // 执黑时棋盘翻转 180°：黑方在下半盘
+let flipped = false;   // 执黑时棋盘翻转 180°：Black在下半盘
 let moveList = [];      // {from,to,uci,cn,piece}
 let lastAI = null;      // AI 最近一次决策 {ply, played, cands, book}——候选着法可点击改走
 let pendingAnim = null; // 待播放的落子动画 {from,to,capP}，双方落子都会设置，由 drawPieces 消费
 let selected = -1;
 let legal = [];         // 当前选中棋子的合法目标
 let thinking = false;
+let analyzing = false;   // 「Analyze」也在跑引擎，停止按钮同样能中止
 let gameOver = false;
+let gameGen = 0;   // 局面代际：导入截图时自增，使在途的 AI 结果失效
+let importedGame = false;   // 本局是Setup Position导入的：禁用套路与职业开局库，一切按当前形势由引擎分析
+let baseFen = null;         // 摆谱导入时的基准局面：引擎从它重放 moves，而不是从 startpos
+let moveSnaps = [];         // moveSnaps[i] = 走完第 i 手后的局面；[0] 是开局局面（棋谱回看用）
+let reviewPly = null;       // null=实时局面；n=正在回看第 n 手之后的局面
+
+/* 回看时棋盘用快照，其余一切照常 */
+function viewBoard() {
+  return reviewPly === null ? board : (moveSnaps[reviewPly] || board);
+}
+function viewTurn() {
+  if (reviewPly === null) return turn;
+  const m = moveList[reviewPly - 1];
+  if (!m) return turn;
+  return sideOf(board[m.to]) === RED ? BLK : RED;
+}
+function resetSnaps() { moveSnaps = [board.slice()]; reviewPly = null; }
+function pushSnap() { moveSnaps.push(board.slice()); }
+function exitReview() {
+  if (reviewPly === null) return;
+  reviewPly = null;
+  render();
+}
 
 function parseFEN(fen) {
   const b = new Array(90).fill(null);
@@ -618,12 +947,31 @@ function parseFEN(fen) {
   }
   return b;
 }
+/* 棋盘 → FEN（用于把摆谱局面直接交给引擎，而不是用 startpos 重放） */
+function boardToFEN(b, side) {
+  const rows = [];
+  for (let r = 9; r >= 0; r--) {
+    let s = "", empty = 0;
+    for (let c = 0; c < 9; c++) {
+      const p = b[idx(c, r)];
+      if (!p) { empty++; continue; }
+      if (empty) { s += empty; empty = 0; }
+      s += p;
+    }
+    if (empty) s += empty;
+    rows.push(s);
+  }
+  return rows.join("/") + " " + (side === BLK ? "b" : "w") + " - - 0 1";
+}
+
 function resetBoard() {
   board = parseFEN(START_FEN);
   turn = RED;
+  firstTurn = RED;
   moveList = []; selected = -1; legal = []; gameOver = false;
   posHistory = {};
   posHistory[posKey(board, turn)] = 1;
+  moveSnaps = [board.slice()]; reviewPly = null;
 }
 
 /* ================= 重复局面 / 长打禁着 ================= */
@@ -639,14 +987,53 @@ function recordPosition() {
   return posHistory[k];
 }
 
-/* 某方最近连续"自己每步都将军"的回合数（从最新一手往回数） */
+/* 某方最近连续"自己每步都将军"的回合数（从最新一手往回数）。
+   走子方以每手记录的 side 为准；旧数据没有 side 时用 firstTurn 推导，
+   不能死按 i%2 —— 摆谱黑先时Red会落在偶数手，奇偶判断正好反了。 */
 function checkStreakOf(side) {
   let n = 0;
   for (let i = moveList.length - 1; i >= 0; i--) {
-    const mvSide = (i % 2 === 0) ? RED : BLK;
+    const mv = moveList[i];
+    const mvSide = mv.side || ((i % 2 === 0) ? firstTurn : other(firstTurn));
     if (mvSide !== side) continue;
-    if (moveList[i].gaveCheck) n++;
+    if (mv.gaveCheck) n++;
     else break;
+  }
+  return n;
+}
+
+/* 某方最近连续"自己每步都在捉子"的回合数（长捉判定用）。 */
+function chaseStreakOf(side) {
+  let n = 0;
+  for (let i = moveList.length - 1; i >= 0; i--) {
+    const mv = moveList[i];
+    const mvSide = mv.side || ((i % 2 === 0) ? firstTurn : other(firstTurn));
+    if (mvSide !== side) continue;
+    if (mv.gaveChase && !mv.gaveCheck) n++;
+    else break;
+  }
+  return n;
+}
+
+/* 走完这步后，side 是否正在威胁吃They有分量的子（不含将/帅与兵卒）。
+   长捉判定用简化口径：连续捉子 + 三次重复即判该方违规。 */
+function isChasing(b, side) {
+  const enemy = other(side);
+  for (const m of pseudoMoves(b, side)) {
+    const q = b[m.to];
+    if (!q || sideOf(q) !== enemy) continue;
+    const t = q.toUpperCase();
+    if (t !== "K" && t !== "P") return true;
+  }
+  return false;
+}
+
+/* 距离最近一次吃子已经走了多少手（半回合）。六十回合 = 双方各 60 手 = 120 手。 */
+function pliesSinceCapture() {
+  let n = 0;
+  for (let i = moveList.length - 1; i >= 0; i--) {
+    if (moveList[i].cap) break;
+    n++;
   }
   return n;
 }
@@ -722,14 +1109,7 @@ function pseudoMoves(b, side) {
         if (side === BLK && (nr < 7 || nr > 9)) continue;
         if (!b[idx(nc, nr)] || sideOf(b[idx(nc, nr)]) !== side) add(i, idx(nc, nr));
       }
-      // 白脸将（飞将）
-      const dir = side === RED ? 1 : -1;
-      let rr = r + dir;
-      while (inB(c, rr)) {
-        const q = b[idx(c, rr)];
-        if (q) { if (q.toUpperCase() === "K" && sideOf(q) !== side) add(i, idx(c, rr)); break; }
-        rr += dir;
-      }
+      // 白脸将由 kingAttacked 统一判定：将帅不能照面，但也不能"飞过去"吃子
     } else if (t === "P") {
       const dir = side === RED ? 1 : -1;
       const nr = r + dir;
@@ -757,6 +1137,15 @@ function kingAttacked(b, side) {
   if (k < 0) return true;
   const enemy = other(side);
   for (const m of pseudoMoves(b, enemy)) if (m.to === k) return true;
+  // 白脸将：两将同列且中间无子也算被攻击（将帅不能照面）
+  const ek = findKing(b, enemy);
+  if (ek >= 0 && ek % 9 === k % 9) {
+    const c = k % 9;
+    const r0 = Math.min(rowOf(k), rowOf(ek)), r1 = Math.max(rowOf(k), rowOf(ek));
+    let blocked = false;
+    for (let r = r0 + 1; r < r1; r++) if (b[idx(c, r)]) { blocked = true; break; }
+    if (!blocked) return true;
+  }
   return false;
 }
 
@@ -833,7 +1222,7 @@ function el(name, attrs) {
   return e;
 }
 
-/* ================= 界面主题（SVG 棋盘部分；面板/按钮走 CSS 变量） ================= */
+/* ================= Theme（SVG 棋盘部分；面板/按钮走 CSS 变量） ================= */
 const THEMES = {
   cyber: {
     wood:[[0,"#0c1128"],[0.4,"#0a0e20"],[0.75,"#070a16"],[1,"#050710"]],
@@ -850,7 +1239,8 @@ const THEMES = {
     sel:"#00f0ff", hintDot:"rgba(0,240,255,.5)", hintOcc:"rgba(255,45,85,.14)", hintOccStroke:"#ff2d55",
     lastFill:"rgba(0,240,255,.10)", lastStroke:"#00f0ff",
     ai:"#00f0ff", human:"#ff2d55",
-    aiBadge:"rgba(0,20,30,.92)", humanBadge:"rgba(32,4,20,.92)", badgeGlow:true
+    aiBadge:"rgba(0,20,30,.92)", humanBadge:"rgba(32,4,20,.92)", badgeGlow:true,
+    fx:{rippleExtra:"rays",chkClass:"chkspin",chkStroke:"#ff2d55",chkGlow:"drop-shadow(0 0 10px #ff2d55)"}
   },
   wood: {
     wood:[[0,"#f2ddad"],[0.45,"#e6c88e"],[0.8,"#d8b478"],[1,"#cda869"]],
@@ -867,7 +1257,8 @@ const THEMES = {
     sel:"#e0a93c", hintDot:"rgba(122,83,38,.6)", hintOcc:"rgba(200,60,40,.12)", hintOccStroke:"#c0392b",
     lastFill:"rgba(216,178,90,.14)", lastStroke:"#b8903f",
     ai:"#d9791f", human:"#c08b4e",
-    aiBadge:"rgba(46,26,12,.95)", humanBadge:"rgba(50,28,15,.95)", badgeGlow:false
+    aiBadge:"rgba(46,26,12,.95)", humanBadge:"rgba(50,28,15,.95)", badgeGlow:false,
+    fx:{rippleExtra:null,chkClass:"chksoft",chkStroke:"#c0392b",chkGlow:null}
   },
   jade: {
     wood:[[0,"#0e2b22"],[0.45,"#0b241c"],[0.8,"#081c16"],[1,"#06140f"]],
@@ -884,7 +1275,8 @@ const THEMES = {
     sel:"#f5c96b", hintDot:"rgba(52,211,153,.55)", hintOcc:"rgba(255,123,84,.15)", hintOccStroke:"#ff7b54",
     lastFill:"rgba(245,201,107,.10)", lastStroke:"#f5c96b",
     ai:"#34d399", human:"#f5c96b",
-    aiBadge:"rgba(6,26,20,.92)", humanBadge:"rgba(30,22,6,.92)", badgeGlow:true
+    aiBadge:"rgba(6,26,20,.92)", humanBadge:"rgba(30,22,6,.92)", badgeGlow:true,
+    fx:{rippleExtra:"tri",chkClass:"chksoft",chkStroke:"#ff7b54",chkGlow:"drop-shadow(0 0 8px #ff7b54)"}
   },
   ink: {
     wood:[[0,"#f7f2e6"],[0.45,"#f1ead9"],[0.8,"#e9dfc9"],[1,"#e0d4ba"]],
@@ -901,7 +1293,8 @@ const THEMES = {
     sel:"#a4372b", hintDot:"rgba(90,130,90,.5)", hintOcc:"rgba(164,55,43,.12)", hintOccStroke:"#a4372b",
     lastFill:"rgba(120,100,60,.12)", lastStroke:"#8a7452",
     ai:"#2e6b8a", human:"#a4372b",
-    aiBadge:"rgba(240,235,220,.95)", humanBadge:"rgba(245,225,215,.95)", badgeGlow:false
+    aiBadge:"rgba(240,235,220,.95)", humanBadge:"rgba(245,225,215,.95)", badgeGlow:false,
+    fx:{rippleExtra:"splash",chkClass:"chkpulse",chkStroke:"#a4372b",chkGlow:null}
   },
   porcelain: {
     wood:[[0,"#fdfdfe"],[0.45,"#f2f7fc"],[0.8,"#e3edf7"],[1,"#d4e3f2"]],
@@ -918,7 +1311,8 @@ const THEMES = {
     sel:"#2e5fa3", hintDot:"rgba(46,95,163,.45)", hintOcc:"rgba(192,57,43,.12)", hintOccStroke:"#c0392b",
     lastFill:"rgba(46,95,163,.10)", lastStroke:"#3d6aa8",
     ai:"#1d4e9e", human:"#c0392b",
-    aiBadge:"rgba(240,246,252,.95)", humanBadge:"rgba(250,240,238,.95)", badgeGlow:false
+    aiBadge:"rgba(240,246,252,.95)", humanBadge:"rgba(250,240,238,.95)", badgeGlow:false,
+    fx:{rippleExtra:null,chkClass:"chksoft",chkStroke:"#c0392b",chkGlow:null}
   },
   nocturne: {
     wood:[[0,"#191224"],[0.4,"#140e1e"],[0.75,"#0e0918"],[1,"#0a0712"]],
@@ -935,7 +1329,8 @@ const THEMES = {
     sel:"#f472b6", hintDot:"rgba(167,139,250,.5)", hintOcc:"rgba(244,63,94,.14)", hintOccStroke:"#f43f5e",
     lastFill:"rgba(167,139,250,.10)", lastStroke:"#a78bfa",
     ai:"#a78bfa", human:"#f472b6",
-    aiBadge:"rgba(22,14,40,.92)", humanBadge:"rgba(40,10,28,.92)", badgeGlow:true
+    aiBadge:"rgba(22,14,40,.92)", humanBadge:"rgba(40,10,28,.92)", badgeGlow:true,
+    fx:{rippleExtra:"rays",chkClass:"chkspin",chkStroke:"#f43f5e",chkGlow:"drop-shadow(0 0 10px #f43f5e)"}
   },
   gold: {
     wood:[[0,"#1b1812"],[0.4,"#16130e"],[0.75,"#100e0a"],[1,"#0b0a07"]],
@@ -952,7 +1347,8 @@ const THEMES = {
     sel:"#f0d68a", hintDot:"rgba(212,175,55,.5)", hintOcc:"rgba(224,72,58,.14)", hintOccStroke:"#e0483a",
     lastFill:"rgba(212,175,55,.10)", lastStroke:"#d4af37",
     ai:"#d4af37", human:"#e0483a",
-    aiBadge:"rgba(30,24,10,.92)", humanBadge:"rgba(40,12,10,.92)", badgeGlow:true
+    aiBadge:"rgba(30,24,10,.92)", humanBadge:"rgba(40,12,10,.92)", badgeGlow:true,
+    fx:{rippleExtra:"rays",chkClass:"chkspin",chkStroke:"#e0483a",chkGlow:"drop-shadow(0 0 10px #e0483a)"}
   },
   sakura: {
     wood:[[0,"#fff8fa"],[0.45,"#fdeef3"],[0.8,"#f9dfe8"],[1,"#f3cfdd"]],
@@ -969,17 +1365,23 @@ const THEMES = {
     sel:"#e0526b", hintDot:"rgba(214,139,160,.55)", hintOcc:"rgba(224,82,107,.14)", hintOccStroke:"#e0526b",
     lastFill:"rgba(224,82,107,.10)", lastStroke:"#d6688a",
     ai:"#6b4a5e", human:"#e0526b",
-    aiBadge:"rgba(250,240,244,.95)", humanBadge:"rgba(252,235,240,.95)", badgeGlow:false
+    aiBadge:"rgba(250,240,244,.95)", humanBadge:"rgba(252,235,240,.95)", badgeGlow:false,
+    fx:{rippleExtra:"petals",chkClass:"chksoft",chkStroke:"#c23a52",chkGlow:"drop-shadow(0 0 6px #c23a52)"}
   }
 };
 let TH = THEMES.cyber;
+let FX_LEVEL = "high";  // "off" | "low" | "high"
 
 function applyTheme(key) {
   TH = THEMES[key] || THEMES.cyber;
   document.body.dataset.theme = key;
+  // 评估条 / 走势图跟随主题配色（评估以 AI 方为「We」参考视角）
+  document.body.style.setProperty("--eval-adv", TH.ai);
+  document.body.style.setProperty("--eval-dis", TH.human);
   try { localStorage.setItem("xq_theme", key); } catch (e) {}
   drawBoardBase();
   render();
+  if (typeof drawEvalTrend === "function") drawEvalTrend();
 }
 
 function mkGrad(id, stops, linear) {
@@ -1000,8 +1402,31 @@ function drawBoardBase() {
   defs.appendChild(mkGrad("wood", TH.wood, true));
   defs.appendChild(mkGrad("pgr", TH.pgr, false));
   defs.appendChild(mkGrad("pgb", TH.pgb, false));
+  // 棋子柔和投影：径向渐变代替实心椭圆，边缘自然淡出
+  const shg = el("radialGradient", { id:"shadowg", cx:"50%", cy:"50%", r:"50%" });
+  const s0 = document.createElementNS(NS, "stop");
+  s0.setAttribute("offset", "0"); s0.setAttribute("stop-color", TH.shadow);
+  const s1 = document.createElementNS(NS, "stop");
+  s1.setAttribute("offset", "0.62"); s1.setAttribute("stop-color", TH.shadow);
+  const s2 = document.createElementNS(NS, "stop");
+  s2.setAttribute("offset", "1"); s2.setAttribute("stop-color", TH.shadow);
+  s2.setAttribute("stop-opacity", "0");
+  shg.appendChild(s0); shg.appendChild(s1); shg.appendChild(s2);
+  defs.appendChild(shg);
   svg.appendChild(defs);
   svg.appendChild(el("rect", { x:0, y:0, width:560, height:620, fill:"url(#wood)", rx:8 }));
+  // 木纹：确定性波纹线，换主题时重绘不会闪
+  const grain = el("g", { fill:"none", stroke:TH.frame, "stroke-width":1, opacity:.07 });
+  let seed = 20261105;
+  const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+  for (let i = 0; i < 15; i++) {
+    const y0 = 14 + i * 40 + rnd() * 16, amp = 2 + rnd() * 4, pts = [];
+    for (let x = 8; x <= 552; x += 34) {
+      pts.push(x + "," + (y0 + Math.sin((x + i * 47) / 68) * amp).toFixed(1));
+    }
+    grain.appendChild(el("polyline", { points: pts.join(" ") }));
+  }
+  svg.appendChild(grain);
   svg.appendChild(el("rect", { x:6, y:6, width:548, height:608, fill:"none",
                                stroke:TH.inner, "stroke-width":1, rx:5 }));
   const g = el("g", { stroke:TH.grid, "stroke-width":1.6, fill:"none" });
@@ -1021,23 +1446,68 @@ function drawBoardBase() {
   g.appendChild(el("line", { x1:px(3), y1:py(9), x2:px(5), y2:py(7) }));
   g.appendChild(el("line", { x1:px(5), y1:py(9), x2:px(3), y2:py(7) }));
   svg.appendChild(g);
-  // 外框加粗
+  // 传统兵位/炮位十字标记
+  const markAt = (c, r) => {
+    const x = px(c), y = py(r), d = 5.5, len = 6;
+    for (const [sx, sy] of [[-1,-1],[1,-1],[-1,1],[1,1]]) {
+      if ((c === 0 && sx < 0) || (c === 8 && sx > 0)) continue;
+      g2.appendChild(el("line", { x1:x+sx*d, y1:y+sy*d, x2:x+sx*(d+len), y2:y+sy*d,
+                                  stroke:TH.grid, "stroke-width":1.1, opacity:.65 }));
+      g2.appendChild(el("line", { x1:x+sx*d, y1:y+sy*d, x2:x+sx*d, y2:y+sy*(d+len),
+                                  stroke:TH.grid, "stroke-width":1.1, opacity:.65 }));
+    }
+  };
+  const g2 = el("g", {});
+  for (const [c, r] of [[1,2],[7,2],[1,7],[7,7],
+                        [0,3],[2,3],[4,3],[6,3],[8,3],
+                        [0,6],[2,6],[4,6],[6,6],[8,6]]) markAt(c, r);
+  svg.appendChild(g2);
+  // 路数坐标：贴上下边缘外侧，按各自视角编号（Red在下时从左到右 9→1）
+  const redBottom = !flipped;
+  const bottomCol = redBottom ? TH.redStroke : TH.blkStroke;
+  const topCol = redBottom ? TH.blkStroke : TH.redStroke;
+  for (let j = 0; j < 9; j++) {
+    const x = M + j * CELL;
+    const tb = el("text", { x, y:616, "font-size":10, fill:bottomCol,
+                            "text-anchor":"middle", opacity:.75, "font-family":"Georgia,serif" });
+    tb.textContent = 9 - j;
+    const tt = el("text", { x, y:11.5, "font-size":10, fill:topCol,
+                            "text-anchor":"middle", opacity:.75, "font-family":"Georgia,serif" });
+    tt.textContent = j + 1;
+    svg.appendChild(tb); svg.appendChild(tt);
+  }
+  // 双线外框 + 角饰
   svg.appendChild(el("rect", { x:px(0)-8, y:py(9)-8, width:8*CELL+16, height:9*CELL+16,
                                fill:"none", stroke:TH.frame, "stroke-width":3.2, rx:4 }));
-  // 楚河汉界
-  const rstyle = TH.riverGlow ? "text-shadow:" + TH.riverGlow : "";
-  const tr1 = el("text", { x:px(2.1), y:py(4)+36, "font-size":26, fill:TH.river,
-                           "text-anchor":"middle", "letter-spacing":6, style:rstyle });
+  svg.appendChild(el("rect", { x:px(0)-14, y:py(9)-14, width:8*CELL+28, height:9*CELL+28,
+                               fill:"none", stroke:TH.frame, "stroke-width":1, rx:6, opacity:.45 }));
+  // 楚河汉界（放在河界正中，而不是压在Red阵地）
+  const riverY = (py(4) + py(5)) / 2 + 9;
+  const rstyle = (TH.riverGlow ? "text-shadow:" + TH.riverGlow + ";" : "") +
+                 'font-family:"KaiTi","STKaiti",serif';
+  const tr1 = el("text", { x:px(2.1), y:riverY, "font-size":27, fill:TH.river,
+                           "text-anchor":"middle", "letter-spacing":7, style:rstyle });
   tr1.textContent = "楚 河";
-  const tr2 = el("text", { x:px(5.9), y:py(4)+36, "font-size":26, fill:TH.river,
-                           "text-anchor":"middle", "letter-spacing":6, style:rstyle });
+  const tr2 = el("text", { x:px(5.9), y:riverY, "font-size":27, fill:TH.river,
+                           "text-anchor":"middle", "letter-spacing":7, style:rstyle });
   tr2.textContent = "汉 界";
   svg.appendChild(tr1); svg.appendChild(tr2);
+  // 中央小印章
+  const seal = el("g", { transform:`translate(${px(4)},${riverY - 15}) rotate(-7)` });
+  seal.appendChild(el("rect", { x:-13, y:-13, width:26, height:26, rx:3,
+    fill:"none", stroke:TH.frame, "stroke-width":1.4, opacity:.55 }));
+  const st = el("text", { x:0, y:6, "text-anchor":"middle", "font-size":16,
+    fill:TH.frame, opacity:.75, "font-family":'"KaiTi","STKaiti",serif' });
+  st.textContent = "弈";
+  seal.appendChild(st);
+  svg.appendChild(seal);
 }
 
 function drawLastMove() {
   if (!moveList.length) return;
-  const m = moveList[moveList.length - 1];
+  const ply = reviewPly === null ? moveList.length : reviewPly;   // 回看时标出被回看的那一手
+  if (ply <= 0) return;
+  const m = moveList[ply - 1];
   const g = el("g", { class:"mvfx" });
   const x1 = px(colOf(m.from)), y1 = py(rowOf(m.from));
   const x2 = px(colOf(m.to)), y2 = py(rowOf(m.to));
@@ -1062,42 +1532,56 @@ function drawLastMove() {
   const p2x = tx + Math.cos(ang - Math.PI/2) * hw, p2y = ty + Math.sin(ang - Math.PI/2) * hw;
   g.appendChild(el("polygon", { points:`${hx},${hy} ${p1x},${p1y} ${p2x},${p2y}`,
     fill:color, opacity:.92 }));
-  // 着法文字标签
+  // 着法文字标签：单独成组，最后再叠到所有棋子之上，避免被棋子盖住
   const label = m.cn;
   const bw = Math.max(46, label.length * 15 + 14), bh = 22;
   let bx = x2 - bw / 2, by = y2 + R + 6;
   if (by + bh > 616) by = y2 - R - 6 - bh;
   if (bx < 6) bx = 6;
   if (bx + bw > 554) bx = 554 - bw;
-  g.appendChild(el("rect", { x:bx, y:by, width:bw, height:bh, rx:6,
+  const lg = el("g", { class:"mvlabel" });
+  lg.appendChild(el("rect", { x:bx, y:by, width:bw, height:bh, rx:6,
     fill: m.byAI ? TH.aiBadge : TH.humanBadge,
     stroke:color, "stroke-width":1 }));
   const t = el("text", { class:"movebadge", x:bx + bw/2, y:by + bh/2 + 5,
     "text-anchor":"middle", "font-size":13.5, fill:color, "font-weight":600,
     style: TH.badgeGlow ? "text-shadow:0 0 6px currentColor" : "" });
   t.textContent = label;
-  g.appendChild(t);
-  svg.appendChild(g);
+  lg.appendChild(t);
+  svg.appendChild(lg);
 }
 
 function drawPieces() {
-  [...svg.querySelectorAll(".pc,.hint,.sel,.mvfx,.chkpulse")].forEach(n => n.remove());
+  [...svg.querySelectorAll(".pc,.hint,.sel,.mvfx,.mvlabel,.chkpulse,.chkspin,.chksoft,.fxtra")].forEach(n => n.remove());
   drawLastMove();
+  const live = reviewPly === null;
+  const bd = viewBoard();
   for (let i = 0; i < 90; i++) {
-    const p = board[i];
+    const p = bd[i];
     if (!p) continue;
     const c = colOf(i), r = rowOf(i), red = isRed(p);
-    const g = el("g", { class:"pc", "data-i": i });
-    // 底部投影
-    g.appendChild(el("ellipse", { cx:px(c)+2.5, cy:py(r)+4.5, rx:R*0.94, ry:R*0.82,
-      fill:TH.shadow }));
+    const g = el("g", { class:"pc" + (i === selected ? " selp" : ""), "data-i": i });
+    // 底部软投影（径向渐变向外淡出，比实心圆更自然）
+    g.appendChild(el("ellipse", { cx:px(c)+1.5, cy:py(r)+5, rx:R*1.18, ry:R*0.95,
+      fill:"url(#shadowg)" }));
     // 棋子主体
     g.appendChild(el("circle", { cx:px(c), cy:py(r), r:R,
       fill:red ? "url(#pgr)" : "url(#pgb)",
       stroke:red ? TH.redStroke : TH.blkStroke, "stroke-width":2.6 }));
+    // 外圈高光：光从上沿打到边缘
+    g.appendChild(el("circle", { cx:px(c), cy:py(r), r:R-1.2,
+      fill:"none", stroke:"rgba(255,255,255,.22)", "stroke-width":1.4 }));
+    // 内圈雕刻线
     g.appendChild(el("circle", { cx:px(c), cy:py(r), r:R-5,
       fill:"none", stroke:red ? TH.redInner : TH.blkInner,
-      "stroke-width":1.3 }));
+      "stroke-width":1.3, opacity:.92 }));
+    // 内侧浅刻痕（拟物木牌的双线感）
+    g.appendChild(el("circle", { cx:px(c), cy:py(r), r:R-9,
+      fill:"none", stroke:red ? TH.redInner : TH.blkInner,
+      "stroke-width":.9, opacity:.30 }));
+    // 顶部镜面高光
+    g.appendChild(el("ellipse", { cx:px(c)-R*0.32, cy:py(r)-R*0.46, rx:R*0.40, ry:R*0.22,
+      fill:"#fff", opacity:.13, "pointer-events":"none" }));
     const t = el("text", { x:px(c), y:py(r)+9, "text-anchor":"middle", "font-size":28,
       "font-family":'"KaiTi","Microsoft YaHei",serif',
       "font-weight":700, fill:red ? TH.redText : TH.blkText,
@@ -1107,27 +1591,41 @@ function drawPieces() {
     g.appendChild(t);
     svg.appendChild(g);
   }
-  if (selected >= 0) {
+  if (live && selected >= 0) {
     svg.appendChild(el("circle", { class:"sel", cx:px(colOf(selected)), cy:py(rowOf(selected)),
       r:R+5, fill:"none", stroke:TH.sel, "stroke-width":3 }));
   }
-  for (const m of legal) {
-    const occupied = board[m.to];
+  if (live) for (const m of legal) {
+    const occupied = bd[m.to];
     svg.appendChild(el("circle", { class:"hint", cx:px(colOf(m.to)), cy:py(rowOf(m.to)),
       r: occupied ? R+4 : 9, fill: occupied ? TH.hintOcc : TH.hintDot,
       stroke: occupied ? TH.hintOccStroke : "none", "stroke-width": occupied ? 2 : 0 }));
   }
-  // 被将军一方老将的红圈脉冲（持续到应将为止）
-  if (kingAttacked(board, turn)) {
-    const kp = board.findIndex(p => p === (turn === RED ? "K" : "k"));
-    if (kp >= 0)
-      svg.appendChild(el("circle", { class:"chkpulse", cx:px(colOf(kp)), cy:py(rowOf(kp)),
-        r:R+7, fill:"none", stroke:"#ff2d55", "stroke-width":3.5 }));
+  // 被将军一方老将的脉冲圈（读主题 fx 配置：chkClass/chkStroke/chkGlow）
+  if (live && kingAttacked(bd, turn)) {
+    const kp = bd.findIndex(p => p === (turn === RED ? "K" : "k"));
+    if (kp >= 0) {
+      const fx = TH.fx || {};
+      const cls = fx.chkClass || "chkpulse";
+      const style = (fx.chkGlow ? `filter:${fx.chkGlow};` : "") +
+                    (fx.chkStroke ? `stroke:${fx.chkStroke};` : "");
+      svg.appendChild(el("circle", { class:cls, cx:px(colOf(kp)), cy:py(rowOf(kp)),
+        r:R+7, fill:"none", "stroke-width":3.5, style }));
+      // 深色主题加一层旋转虚线圈叠加强度
+      if (cls === "chkspin" || cls === "chkglow") {
+        svg.appendChild(el("circle", { class:cls, cx:px(colOf(kp)), cy:py(rowOf(kp)),
+          r:R+12, fill:"none", "stroke-width":1.8, "stroke-dasharray":"3 4",
+          style: (fx.chkStroke ? `stroke:${fx.chkStroke};` : "") + "opacity:.55" }));
+      }
+    }
   }
   if (pendingAnim) {
     const a = pendingAnim; pendingAnim = null;
     playSlideFx(a);
   }
+  // 着法标签最后叠加，保证永远压在棋子/提示圈之上
+  const ml = svg.querySelector(".mvlabel");
+  if (ml) svg.appendChild(ml);
 }
 
 /* ---- A1：落子滑行动画 + 吃子碎裂特效（双方落子通用） ---- */
@@ -1138,7 +1636,10 @@ function playSlideFx(a) {
   const dy = py(rowOf(a.from)) - py(rowOf(a.to));
   if (a.capP) shatterFx(a.to, a.capP);
   const landRed = isRed(board[a.to]);
-  setTimeout(() => rippleFx(a.to, landRed), 210);   // 等滑行到位再激起涟漪
+  if (FX_LEVEL !== "off") {
+    const delay = FX_LEVEL === "low" ? 140 : 210;
+    setTimeout(() => rippleFx(a.to, landRed), delay);
+  }
   svg.appendChild(t);            // 滑动中的棋子置于最上层
   t.classList.add("slide");
   t.style.transform = `translate(${dx}px, ${dy}px)`;
@@ -1148,16 +1649,70 @@ function playSlideFx(a) {
   }));
 }
 
-/* ---- A5：落点涟漪冲击波（双环扩散，按落子方配色） ---- */
+/* ---- A5：落点涟漪冲击波（双环 + 主题专属额外元素） ---- */
 function rippleFx(i, red) {
   const c = colOf(i), r = rowOf(i);
+  const cx = px(c), cy = py(r);
+  const mainColor = red ? TH.redStroke : TH.blkStroke;
+  const r2Color = red ? TH.redText : TH.blkText;
+  const extraType = TH.fx && TH.fx.rippleExtra;
+  const op = FX_LEVEL === "low" ? 0.45 : 1;
   const g = el("g", { class:"mvfx" });
-  g.appendChild(el("circle", { class:"ripple", cx:px(c), cy:py(r), r:R+3,
-    fill:"none", stroke: red ? TH.redStroke : TH.blkStroke, "stroke-width":3.5 }));
-  g.appendChild(el("circle", { class:"ripple r2", cx:px(c), cy:py(r), r:R+3,
-    fill:"none", stroke: red ? TH.redText : TH.blkText, "stroke-width":2 }));
+  g.appendChild(el("circle", { class:"ripple", cx, cy, r:R+3, fill:"none",
+    stroke:mainColor, "stroke-width":3.5, style:`opacity:${op}` }));
+  g.appendChild(el("circle", { class:"ripple r2", cx, cy, r:R+3, fill:"none",
+    stroke:r2Color, "stroke-width":2, style:`opacity:${op * 0.85}` }));
+  if (FX_LEVEL !== "off" && extraType) addRippleExtras(g, extraType, cx, cy, mainColor, r2Color, op);
   svg.appendChild(g);
-  setTimeout(() => g.remove(), 850);
+  setTimeout(() => g.remove(), FX_LEVEL === "low" ? 550 : 900);
+}
+
+/* 主题专属涟漪额外元素（射线/花瓣/三角/墨滴） */
+function addRippleExtras(g, type, cx, cy, main, r2, op) {
+  if (type === "rays") {
+    // 8 道放射状短线
+    for (let k = 0; k < 8; k++) {
+      const ang = k * Math.PI / 4;
+      const x1 = cx + Math.cos(ang) * (R + 4), y1 = cy + Math.sin(ang) * (R + 4);
+      const x2 = cx + Math.cos(ang) * (R + 14), y2 = cy + Math.sin(ang) * (R + 14);
+      g.appendChild(el("line", { class:"fxtra ray", x1, y1, x2, y2, stroke:r2,
+        "stroke-width":2, "stroke-linecap":"round", style:`opacity:${op}` }));
+    }
+  } else if (type === "petals") {
+    // 8 片粉色花瓣向外飞
+    for (let k = 0; k < 8; k++) {
+      const ang = k * Math.PI / 4;
+      const d = 18 + Math.random() * 10;
+      const dx = (Math.cos(ang) * d).toFixed(1) + "px";
+      const dy = (Math.sin(ang) * d).toFixed(1) + "px";
+      const rot = (k * 45 + Math.random() * 30).toFixed(0);
+      g.appendChild(el("circle", { class:"fxtra petal", cx, cy, r:4, fill:main,
+        "stroke-width":0,
+        style:`opacity:${op};--dx:${dx};--dy:${dy};--rot:${rot}deg` }));
+    }
+  } else if (type === "tri") {
+    // 三个同心三角
+    const pts = (rad) => {
+      const arr = [];
+      for (let k = 0; k < 3; k++) {
+        const a = -Math.PI / 2 + k * (Math.PI * 2 / 3);
+        arr.push(`${(cx + Math.cos(a) * rad).toFixed(1)},${(cy + Math.sin(a) * rad).toFixed(1)}`);
+      }
+      return arr.join(" ");
+    };
+    g.appendChild(el("polygon", { class:"fxtra tri", points:pts(R+2), fill:"none",
+      stroke:main, "stroke-width":2.5, style:`opacity:${op}` }));
+  } else if (type === "splash") {
+    // 不规则墨滴：4 个错位小圆 + 1 个不规则形状（多边形）
+    g.appendChild(el("circle", { class:"fxtra splash", cx, cy, r:R*0.8, fill:main,
+      style:`opacity:${op*0.4}` }));
+    for (let k = 0; k < 3; k++) {
+      const ang = Math.random() * Math.PI * 2, d = 6 + Math.random() * 6;
+      g.appendChild(el("circle", { class:"fxtra splash",
+        cx: cx + Math.cos(ang)*d, cy: cy + Math.sin(ang)*d, r:3+Math.random()*2,
+        fill:main, style:`opacity:${op*0.5}` }));
+    }
+  }
 }
 
 function shatterFx(i, victimP) {
@@ -1180,7 +1735,7 @@ function shatterFx(i, victimP) {
   setTimeout(() => g.remove(), 750);
 }
 
-/* ---- A2：将军/绝杀全屏霓虹横幅 ---- */
+/* ---- A2：将军/Checkmate全屏霓虹横幅 ---- */
 let fxTimer = null;
 function flashBanner(txt, kind) {
   const b = document.getElementById("fxbanner");
@@ -1196,9 +1751,19 @@ function flashBanner(txt, kind) {
 function updateCaptured() {
   const a = document.getElementById("capAI"), h = document.getElementById("capHuman");
   if (!a) return;
+  const shown = reviewPly === null ? moveList : moveList.slice(0, reviewPly);
   const byAI = [], byHuman = [];
-  for (const m of moveList) if (m.cap) (m.byAI ? byAI : byHuman).push(m.cap);
-  const fmt = arr => arr.map(p => `<b class="${isRed(p) ? "capR" : "capB"}">${CHAR[p]}</b>`).join("");
+  for (const m of shown) if (m.cap) (m.byAI ? byAI : byHuman).push(m.cap);
+  // 吃子用小圆棋子图标展示，颜色跟随主题的红/黑棋子配色
+  const fmt = arr => arr.map(p => {
+    const r = isRed(p);
+    const col = r ? TH.redText : TH.blkText;
+    const bd = r ? TH.redStroke : TH.blkStroke;
+    const bg = r ? "rgba(192,57,43,.10)" : "rgba(60,70,85,.12)";
+    // 小图标用简体字，传统字在 11px 下笔画糊成一团
+    const ch = CAP_CHAR[p] || CHAR[p];
+    return `<span class="capicon" title="${NAME[p] || ""}" style="color:${col};border-color:${bd};background:${bg}">${ch}</span>`;
+  }).join("");
   a.innerHTML = fmt(byAI) || "<span class='lbl'>—</span>";
   h.innerHTML = fmt(byHuman) || "<span class='lbl'>—</span>";
 }
@@ -1207,14 +1772,41 @@ function render() { drawPieces(); renderMoves(); updateCaptured(); }
 
 function renderMoves() {
   const box = document.getElementById("moves");
-  if (!moveList.length) { box.textContent = "—"; return; }
+  box.classList.toggle("empty", !moveList.length);
+  if (!moveList.length) { box.textContent = "—"; updateReviewBar(); return; }
+  const curPly = reviewPly === null ? moveList.length : reviewPly;   // 1-based 手数
   let html = "";
   for (let i = 0; i < moveList.length; i++) {
-    html += `<b>${i % 2 === 0 ? (Math.floor(i/2)+1) + "." : "…"}</b> ${moveList[i].cn} `;
-    if (i % 2 === 1) html += "<br>";
+    const cls = reviewPly === null
+      ? (i === moveList.length - 1 ? " cur" : "")
+      : (i === curPly - 1 ? " rev" : "");
+    const mvSide = moveList[i].side || ((i % 2 === 0) ? firstTurn : other(firstTurn));
+    const roundStart = mvSide === firstTurn;   // 每回合的第一手才标回合号（黑先时标黑）
+    html += `<span class="mv${cls}" data-ply="${i + 1}"><b>${roundStart ? (Math.floor(i/2)+1) + "." : "…"}</b> ${moveList[i].cn}</span> `;
+    if (!roundStart) html += "<br>";
   }
   box.innerHTML = html;
-  box.scrollTop = box.scrollHeight;
+  if (reviewPly === null) box.scrollTop = box.scrollHeight;
+  updateReviewBar();
+}
+
+function updateReviewBar() {
+  const bar = document.getElementById("reviewBar");
+  if (!bar) return;
+  if (reviewPly === null) { bar.hidden = true; return; }
+  bar.hidden = false;
+  const m = moveList[reviewPly - 1];
+  document.getElementById("reviewText").textContent =
+    `Reviewing move ${reviewPly} of ${moveList.length}${m ? " · " + m.cn : ""}`;
+}
+
+/* 点击棋谱：回看该手之后的局面；点最后一步或再点一次 = 回到实时 */
+function gotoPly(ply) {
+  if (ply === moveList.length) { exitReview(); return; }
+  if (reviewPly === ply) { exitReview(); return; }
+  reviewPly = ply;
+  selected = -1; legal = [];
+  render();
 }
 
 function setStatus(txt, cls) {
@@ -1226,10 +1818,10 @@ function fmtScore(sc) {
   if (!sc) return "—";
   const [k, v] = sc.split(" ");
   if (k === "cp") { const n = (+v) / 100; return (n >= 0 ? "+" : "") + n.toFixed(2); }
-  return "Mate " + v;
+  return "Checkmate " + v;
 }
 
-/* 把引擎 PV（UCI 串）从当前局面逐着翻译成中文着法，最多 maxN 着 */
+/* 把引擎 PV（UCI 串）从当前局面逐着翻译成中文着法， max maxN 着 */
 function pvToCn(pvStr, maxN) {
   const toks = (pvStr || "").split(/\s+/).filter(t => t.length === 4).slice(0, maxN || 5);
   const b = board.slice();
@@ -1245,27 +1837,27 @@ function pvToCn(pvStr, maxN) {
   return out.join("  ");
 }
 
-/* 引擎评分串（行棋方视角）→ 白话分差。候选场景下行棋方就是 AI（我方） */
+/* 引擎评分串（行棋方视角）→ 白话分差。候选场景下行棋方就是 AI（We） */
 function cnScore(sc) {
   const [k, v] = (sc || "").split(" ");
   if (k === "cp") { const n = (+v) / 100; return (n >= 0 ? "+" : "") + n.toFixed(1) + " pawns"; }
-  if (k === "mate") { const n = +v; return n > 0 ? `we mate in ${n}` : `opponent mates in ${-n}`; }
+  if (k === "mate") { const n = +v; return n > 0 ? `We ${n} moves` : `They ${-n} moves`; }
   return "";
 }
 
-/* 白话形势描述：v 为我方（AI 代打的一方）视角兵值（正=我方优）。
-   用户靠 AI 替自己和别人下棋，所以永远按 AI 那方的视角说"我方/对方" */
+/* 白话形势描述：v 为We（AI 代打的一方）视角兵值（正=We优）。
+   用户靠 AI 替自己和别人下棋，所以永远按 AI 那方的视角说"Us/Opponent" */
 function verdictText(v) {
   const av = Math.abs(v);
-  if (av < 0.1) return "Even position";
-  const who = v > 0 ? "We" : "Opponent";
+  if (av < 0.1) return "Balanced";
+  const who = v > 0 ? "We" : "They";
   if (av < 0.6) return who + " slightly better";
-  if (av < 1.8) return `${who} better by ~${av.toFixed(1)} pawns`;
-  if (av < 4) return `${who} much better (+${av.toFixed(1)} pawns)`;
-  return `${who} winning (+${av.toFixed(1)} pawns)`;
+  if (av < 1.8) return `${who} better by about ${av.toFixed(1)} pawns`;
+  if (av < 4) return `${who} clearly better by ${av.toFixed(1)} pawns`;
+  return `${who} winning (up ${av.toFixed(1)} pawns)`;
 }
 
-/* sc 为引擎原始分（行棋方视角）；sign=+1 表示行棋方是我方（AI 那方），-1 翻转成我方视角 */
+/* sc 为引擎原始分（行棋方视角）；sign=+1 表示行棋方是We（AI 那方），-1 翻转成We视角 */
 function setScore(sc, depth, sign) {
   const el = document.getElementById("score");
   const fill = document.getElementById("evalfill");
@@ -1276,30 +1868,135 @@ function setScore(sc, depth, sign) {
     fill.style.width = "50%";
     if (note) note.textContent = "";
     meta.textContent = "Depth —";
+    evalHist = [];
+    drawEvalTrend();
     return;
   }
   const [kind, val] = sc.split(" ");
   const s = sign || 1;
   if (kind === "mate") {
     const v = (+val) * s;
-    el.textContent = v > 0 ? `we mate in ${v}` : `opponent mates in ${-v}`;
-    el.style.color = v > 0 ? "#e05a4a" : "#79b8d8";
+    el.textContent = v > 0 ? `We ${v} moves` : `They ${-v} moves`;
+    el.style.color = v > 0 ? "var(--eval-adv,#e05a4a)" : "var(--eval-dis,#79b8d8)";
     fill.style.width = v > 0 ? "97%" : "3%";
     if (note) note.textContent = "Mate found — the game is decided";
+    pushEval(v > 0 ? 6.5 : -6.5);
   } else {
     const v = (+val / 100) * s;
     el.textContent = verdictText(v);
-    el.style.color = Math.abs(v) < 0.1 ? "" : (v > 0 ? "#e05a4a" : "#79b8d8");
+    el.style.color = Math.abs(v) < 0.1 ? ""
+                   : (v > 0 ? "var(--eval-adv,#e05a4a)" : "var(--eval-dis,#79b8d8)");
     const pct = 50 + Math.sign(v) * Math.min(Math.abs(v) / 6, 1) * 47;
     fill.style.width = pct.toFixed(1) + "%";
     if (note) note.textContent = `Engine score from our side: ${v >= 0 ? "+" : ""}${v.toFixed(2)} pawns (1 pawn ≈ smallest material unit)`;
+    pushEval(v);
   }
   meta.textContent = "Depth " + (depth || "—");
 }
 
+/* ===== 评估走势：每手记一次We视角分，同一步重复上报只覆盖不追加 ===== */
+let evalHist = [];        // [{ply, v}]
+const TREND_N = 12;       // 走势图最多显示最近多少手
+
+function pushEval(v) {
+  const ply = moveList.length;
+  const item = { ply, v };
+  const last = evalHist[evalHist.length - 1];
+  if (last && last.ply === ply) evalHist[evalHist.length - 1] = item;
+  else if (!last || ply > last.ply) evalHist.push(item);   // Undo后旧手数不覆盖
+  else return;
+  if (evalHist.length > 60) evalHist.shift();
+  drawEvalTrend();
+}
+
+function drawEvalTrend() {
+  const svg = document.getElementById("evalTrend");
+  if (!svg) return;
+  const data = evalHist.slice(-TREND_N);
+  if (data.length < 2) { svg.innerHTML = ""; svg.style.display = "none"; return; }
+  svg.style.display = "block";
+  const W = 260, H = 38, mid = H / 2, span = mid - 4;
+  const pts = data.map((d, i) => {
+    const x = (i / (data.length - 1)) * W;
+    const y = mid - (Math.max(-4, Math.min(4, d.v)) / 4) * span;
+    return [+x.toFixed(1), +y.toFixed(1)];
+  });
+  const line = pts.map(p => p.join(",")).join(" ");
+  const area = `0,${mid} ${line} ${W},${mid}`;
+  const lead = data[data.length - 1].v >= 0 ? "var(--eval-adv,#e05a4a)" : "var(--eval-dis,#79b8d8)";
+  const [lx, ly] = pts[pts.length - 1];
+  svg.innerHTML =
+    `<line class="tbase" x1="0" y1="${mid}" x2="${W}" y2="${mid}"/>` +
+    `<polygon class="tarea" points="${area}" fill="${lead}"/>` +
+    `<polyline class="tline" points="${line}" stroke="${lead}" vector-effect="non-scaling-stroke"/>` +
+    `<circle class="tdot" cx="${lx}" cy="${ly}" r="2.4" fill="${lead}"/>`;
+}
+
+/* 候选评分条：sc=引擎原始分（行棋方视角），sign=+1 表示行棋方是We（AI 方） */
+function scoreBar(sc, sign) {
+  const [kind, val] = (sc || "cp 0").split(" ");
+  const s = sign || 1;
+  const v = kind === "mate" ? (val > 0 ? 100 : -100) * s : (+val / 100) * s;
+  const pct = kind === "mate" ? (v > 0 ? 97 : 3)
+            : 50 + Math.sign(v) * Math.min(Math.abs(v) / 6, 1) * 47;
+  const col = v >= 0 ? "linear-gradient(90deg,rgba(255,255,255,.10),var(--eval-adv,#c0392b))"
+                     : "linear-gradient(90deg,rgba(255,255,255,.08),var(--eval-dis,#2f6f92))";
+  return `<span class="cbar"><span class="cfill" style="width:${pct.toFixed(1)}%;background:${col}"></span></span>`;
+}
+
+/* 结束一次思考：解锁按钮、关掉进度轮询（AI 正常走完 / 被中止 / 出错都走这里） */
+function endThinking() {
+  thinking = false;
+  delete document.body.dataset.thinking;
+  const ng = document.getElementById("newgame");
+  if (ng) ng.disabled = false;
+  const st = document.getElementById("stop");
+  if (st) st.disabled = true;
+  stopProgress();
+}
+
+/* 阅读实时搜索进度：思考/分析期间每 250ms 问一次 /progress，显示深度与 nodes数 */
+let progTimer = null;
+function stopProgress() {
+  if (progTimer) { clearInterval(progTimer); progTimer = null; }
+}
+function startProgress() {
+  stopProgress();
+  const gen = gameGen;
+  const meta = document.getElementById("meta");
+  progTimer = setInterval(async () => {
+    if (gen !== gameGen || (!thinking && !analyzing)) { stopProgress(); return; }
+    try {
+      const p = await fetch("/progress").then(r => r.json());
+      if (gen !== gameGen || !p.active) return;
+      const nodes = p.nodes
+        ? (p.nodes >= 1e6 ? (p.nodes / 1e6).toFixed(2) + "M" : Math.round(p.nodes / 1000) + "k")
+        : "—";
+      meta.textContent = `Depth ${p.depth || "—"} · ${nodes}  nodes · ${p.elapsed || 0}s`;
+    } catch (e) { /* 轮询失败不影响对局 */ }
+  }, 250);
+}
+
+/* 中止 AI / 分析的当前搜索：先作废在途响应，再让引擎提前吐出 bestmove */
+function abortSearch() {
+  gameGen++;
+  thinking = false;
+  analyzing = false;
+  endThinking();
+  lastAI = null;
+  fetch("/stop", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })
+    .catch(() => {});
+}
+function stopThinking() {
+  if (!thinking && !analyzing) return;
+  abortSearch();
+  setStatus("Stopped — you can undo, analyze or start a new game");
+}
+
 /* ================= 交互 ================= */
 svg.addEventListener("click", ev => {
-  if (!board.length || thinking || gameOver) return;
+  if (reviewPly !== null) { exitReview(); return; }   // Reviewing：点棋盘即Back to live
+  if (setupMode || analyzing || !board.length || thinking || gameOver) return;
   if (turn !== humanSide) return;
   const rect = svg.getBoundingClientRect();
   const x = ev.clientX - rect.left, y = ev.clientY - rect.top;
@@ -1324,6 +2021,7 @@ function uciOf(from, to) {
 }
 
 function doHumanMove(from, to) {
+  if (analyzing) return;   // 分析期间锁定落子，避免分析结果落到另一盘棋上
   // 防线：非法着法（走错方/不合法）绝不发引擎——Pikafish 收到非法着会直接退出
   if (!board[from] || sideOf(board[from]) !== humanSide) return;
   if (!legalMovesFrom(board, from, humanSide).some(m => m.to === to)) return;
@@ -1332,17 +2030,20 @@ function doHumanMove(from, to) {
   const capP = board[to];
   board = applyMove(board, from, to);
   const gaveCheck = kingAttacked(board, other(humanSide));
-  moveList.push({ from, to, uci: uciOf(from, to), cn, byAI:false, gaveCheck, cap: capP });
+  const gaveChase = !gaveCheck && isChasing(board, humanSide);
+  moveList.push({ from, to, uci: uciOf(from, to), cn, byAI:false, side:humanSide,
+                  gaveCheck, gaveChase, cap: capP });
+  pushSnap();
   selected = -1; legal = [];
   turn = other(turn);
   recordPosition();
   pendingAnim = { from, to, capP };
   render();
   playMoveSound(false, cap);
-  document.getElementById("lasthint").textContent = `You played ${cn}`;
+  document.getElementById("lasthint").textContent = `Last move: you ${cn}`;
   if (checkGameEnd()) return;
   if (gaveCheck) flashBanner("Check!", "check");
-  setStatus(`You played ${cn} &mdash; AI thinking&hellip;`);
+  setStatus(`AI is thinking…`);
   aiMove();
 }
 
@@ -1352,26 +2053,39 @@ function checkGameEnd() {
   if (moves.length === 0) {
     gameOver = true;
     const winner = other(turn);
-    setStatus(`Game over: ${winner === RED ? "Red" : "Black"} wins (${inCheck ? "checkmate" : "stalemate"})`);
-    flashBanner(inCheck ? "Checkmate" : "Stalemate", "mate");
+    setStatus(`Game over: ${winner === RED ? "Red" : "Black"} wins (${inCheck ? "checkmate" : "stalemate"}）`);
+    flashBanner(inCheck ? "Checkmate" : "stalemate", "mate");
     return true;
   }
-  // 三次重复局面：长将方负；双方循环将军或无人长打则和
+  // 三次重复局面：长将方负、长捉方负；双方互打或无人长打则和
   const k = posKey(board, turn);
   if ((posHistory[k] || 0) >= 3) {
     const rStreak = checkStreakOf(RED), bStreak = checkStreakOf(BLK);
     gameOver = true;
-    if (rStreak >= 2 && bStreak >= 2) setStatus("Game over: mutual perpetual checking &mdash; draw");
-    else if (rStreak >= 2) setStatus("Game over: Red violated the perpetual-check rule &mdash; Black wins");
-    else if (bStreak >= 2) setStatus("Game over: Black violated the perpetual-check rule &mdash; Red wins");
-    else setStatus("Game over: threefold repetition &mdash; draw");
+    if (rStreak >= 2 && bStreak >= 2) setStatus("Game over: mutual perpetual check — draw");
+    else if (rStreak >= 2) setStatus("Game over: Red violated perpetua-check — Black wins");
+    else if (bStreak >= 2) setStatus("Game over: Black violated perpetual-check — Red wins");
+    else {
+      // 没有长将：再看是否单方/双方连续捉子（长捉）
+      const rChase = chaseStreakOf(RED), bChase = chaseStreakOf(BLK);
+      if (rChase >= 2 && bChase >= 2) setStatus("Game over: mutual perpetual chase — draw");
+      else if (rChase >= 2) setStatus("Game over: Red violated perpetual-chase — Black wins");
+      else if (bChase >= 2) setStatus("Game over: Black violated perpetual-chase — Red wins");
+      else setStatus("Game over: threefold repetition — draw");
+    }
+    return true;
+  }
+  // 六十回合和棋：连续 60 个回合（双方各 60 手 = 120 手）没有吃子
+  if (pliesSinceCapture() >= 120) {
+    gameOver = true;
+    setStatus("Game over: 60 moves without a capture — draw");
     return true;
   }
   if (inCheck) {
     playCheckSound();
     setStatus(turn === humanSide ? "You are in check!" : "Check!", "em");
   } else {
-    setStatus(turn === humanSide ? "Your move" : "AI is thinking&hellip;");
+    setStatus(turn === humanSide ? "Your move" : "AI is thinking…");
   }
   return false;
 }
@@ -1382,16 +2096,20 @@ function applyAIMove(from, to, suffix) {
   const capP = board[to];
   board = applyMove(board, from, to);
   const gaveCheck = kingAttacked(board, humanSide);
-  moveList.push({ from, to, uci: uciOf(from, to), cn, byAI:true, gaveCheck, cap: capP });
+  const aiSide = other(humanSide);
+  const gaveChase = !gaveCheck && isChasing(board, aiSide);
+  moveList.push({ from, to, uci: uciOf(from, to), cn, byAI:true, side:aiSide,
+                  gaveCheck, gaveChase, cap: capP });
+  pushSnap();
   turn = other(turn);
   recordPosition();
-  document.getElementById("lasthint").textContent = `AI played ${cn}${suffix || ""}`;
+  document.getElementById("lasthint").textContent = `Last move: AI ${cn}`;
   pendingAnim = { from, to, capP };
   render();
   playMoveSound(true, cap);
   if (checkGameEnd()) return;
   if (gaveCheck) flashBanner("Check!", "check");
-  setStatus(`AI played <b>${cn}</b>${suffix || ""} &middot; your move`);
+  setStatus(`Your move`);
 }
 
 /* ---------- 候选着法：渲染 + 点击改走 ---------- */
@@ -1399,14 +2117,15 @@ function renderCandidates(cands, played, bookMode) {
   const pvsEl = document.getElementById("pvs");
   if (bookMode) {
     const tot = cands.reduce((s, c) => s + (c.wvl || 0), 0) || 1;
-    pvsEl.innerHTML = `<b>Opening book top-3</b> (frequency in pro games &middot; click a line to switch AI's move)<br>` +
+    pvsEl.innerHTML = `<b>Opening book top-3</b> (frequency in pro games · click to switch AI's move)<br>` +
       cands.map(c => `<div class="cand${c.uci === played ? " picked" : ""}" data-uci="${c.uci}">` +
         `${c.uci === played ? "✅" : "　"} ${pvToCn(c.uci, 1) || c.uci}(~${Math.round(c.wvl / tot * 100)}%)</div>`).join("");
   } else {
-    pvsEl.innerHTML = `<b>AI candidate moves</b> (our perspective &middot; click a line to switch)<br>` +
+    pvsEl.innerHTML = `<b>AI candidate moves</b> (our perspective · click to switch AI's move)<br>` +
       cands.map((c, i) => `<div class="cand${c.uci === played ? " picked" : ""}" data-uci="${c.uci}">` +
-        `<b>#${i + 1}</b> ${c.uci === played ? "✅" : "　"} ${pvToCn(c.uci, 1) || c.uci} ${cnScore(c.score)}` +
-        (c.pv ? `<br><span class="small">&emsp;line: ${pvToCn(c.pv, 5)}</span>` : "") + `</div>`).join("");
+        `<span class="clabel"><b>#${i + 1}</b> ${c.uci === played ? "✅" : "　"} ${pvToCn(c.uci, 1) || c.uci} ${cnScore(c.score)}</span>` +
+        scoreBar(c.score, 1) +
+        (c.pv ? `<span class="small">line: ${pvToCn(c.pv, 5)}</span>` : "") + `</div>`).join("");
   }
   pvsEl.querySelectorAll(".cand").forEach(el => {
     el.onclick = () => pickCandidate(el.dataset.uci);
@@ -1415,18 +2134,19 @@ function renderCandidates(cands, played, bookMode) {
 
 /* 点击候选 → 撤掉 AI 刚走的那手，改走所选候选（仅当 AI 一手是最新着时有效） */
 function pickCandidate(uci) {
-  if (!lastAI || thinking) return;
+  if (!lastAI || thinking || analyzing) return;
   if (moveList.length !== lastAI.ply || !moveList.length ||
       !moveList[moveList.length - 1].byAI) return;
   if (uci === lastAI.played) return;
   const c = lastAI.cands.find(x => x.uci === uci);
   if (!c) return;
-  const kk = posKey(board, turn);            // 回滚三次重复计数（与悔棋同一套逻辑）
+  const kk = posKey(board, turn);            // 回滚三次重复计数（与Undo同一套逻辑）
   if (posHistory[kk] > 0) posHistory[kk]--;
   const m = moveList.pop();
   board[m.from] = board[m.to];
   board[m.to] = m.cap || null;
   turn = other(turn);
+  if (moveSnaps.length > 1) moveSnaps.pop();
   gameOver = false;
   const from = idx(FILES.indexOf(uci[0]), +uci[1]);
   const to = idx(FILES.indexOf(uci[2]), +uci[3]);
@@ -1439,7 +2159,7 @@ function pickCandidate(uci) {
     turn = other(turn);
     recordPosition();
     render();
-    setStatus(`"${cnCand}" would be illegal perpetual check &mdash; kept the original move`);
+    setStatus(`「${cnCand}」would violate perpetual check — kept the original move`);
     return;
   }
   lastAI.played = uci;
@@ -1451,26 +2171,31 @@ function pickCandidate(uci) {
 }
 
 async function aiMove() {
+  reviewPly = null;
   thinking = true;
+  document.body.dataset.thinking = "1";
+  const gen = gameGen;
   lastAI = null;
   document.getElementById("newgame").disabled = true;
+  document.getElementById("stop").disabled = false;
+  startProgress();
   const level = +document.getElementById("level").value;
   const moves = moveList.map(m => m.uci);
   // 招牌首着直接落下：它是这个开局的定义，不能交给引擎按分挑选
-  // （飞相、过宫炮、上仕这类防守着法进不了引擎前几名，交给引擎就永远走不出来）
+  // （飞相、Palace Cannon、上仕这类防守着法进不了引擎前几名，交给引擎就永远走不出来）
   const sig = themeSignature();
   if (sig) {
-    setStatus(`AI plays the signature move of ${sig.name}&hellip;`);
+    setStatus(`AI Using "${sig.name}" — playing the signature move…`);
     await new Promise(r => setTimeout(r, 300));
-    thinking = false;
-    document.getElementById("newgame").disabled = false;
+    if (gen !== gameGen) { endThinking(); return; }
+    endThinking();
     setScore("", 0);
-    document.getElementById("pvs").textContent = `Opening: signature move of ${sig.name}`;
-    applyAIMove(sig.from, sig.to, ` (opening signature: ${sig.name})`);
+    document.getElementById("pvs").textContent = `Opening: ${sig.name} signature move`;
+    applyAIMove(sig.from, sig.to, `（opening signature: ${sig.name}）`);
     return;
   }
   const th = themeCandidates();
-  // 长将主动变招：AI 已连续将军 2 步时，本手强制只在"不给将军"的闲着里选最优，
+  // 长将主动变招：AI has checked 2 步时，本手强制只在"不给将军"的闲着里选最优，
   // 让引擎换思路，而不是等违规边缘再把单手着法堵掉
   const aiSide = other(humanSide);
   const aiStreak = checkStreakOf(aiSide);
@@ -1480,11 +2205,11 @@ async function aiMove() {
     const quiet = all.filter(m => !kingAttacked(applyMove(board, m.from, m.to), humanSide));
     if (quiet.length && quiet.length < all.length) {
       quietUcis = quiet.map(m => uciOf(m.from, m.to));
-      setStatus(`AI checked ${aiStreak} times in a row &mdash; varying its approach&hellip;`);
+      setStatus(`AI has checked ${aiStreak} times in a row — varying its plan…`);
     }
   }
-  setStatus(quietUcis ? `AI kept checking &mdash; varying its approach&hellip;`
-            : th ? `AI thinking (${th.name})&hellip;` : "AI is thinking&hellip;");
+  setStatus(quietUcis ? `AI kept checking — varying its plan…`
+            : th ? `AI Using "${th.name}" — thinking…` : "AI is thinking…");
   let res = null, usedTheme = false;
   try {
     if (quietUcis) {
@@ -1496,44 +2221,47 @@ async function aiMove() {
       const r = await fetch("/ai_exclude", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ moves, level, exclude: checks })
+        body: JSON.stringify({ moves, level, exclude: checks, fen: importedGame ? baseFen : null })
       }).then(r => r.json());
       if (r.ok && r.best && r.best !== "(none)") res = r;
     } else if (th) {
       const r = await fetch("/ai_theme", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ moves, level, allow: th.allow })
+        body: JSON.stringify({ moves, level, allow: th.allow, force: !!th.seq, nobook: importedGame, fen: importedGame ? baseFen : null })
       }).then(r => r.json());
       if (r.ok && r.best) { res = r; usedTheme = true; }
-      else if (r.ok) setStatus(`No good ${th.name} moves here &mdash; AI plays freestyle&hellip;`);
+      else if (r.ok) setStatus(`「${th.name}」No good opening moves here — AI plays freely…`);
     }
+    if (gen !== gameGen) { endThinking(); return; }   // 停止/重开：不要再发后续请求
     if (!res) {
       res = await fetch("/ai", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ moves, level })
+        body: JSON.stringify({ moves, level, nobook: importedGame, fen: importedGame ? baseFen : null })
       }).then(r => r.json());
       if (!res.ok) throw new Error(res.error || "engine error");
     }
+    if (gen !== gameGen) { endThinking(); return; }
     if (res.best === "(none)" || !res.best) {
       gameOver = true;
-      setStatus("Game over: AI has no moves &mdash; you win");
-      thinking = false; document.getElementById("newgame").disabled = false;
+      setStatus("Game over: AI has no moves — you win");
+      endThinking();
       return;
     }
     let from = idx(FILES.indexOf(res.best[0]), +res.best[1]);
     let to = idx(FILES.indexOf(res.best[2]), +res.best[3]);
     // 长将预防：若这步会构成长将违规（局面第3次重复且AI连续在将），排除它重新选
     if (wouldBeLongCheck(from, to)) {
-      setStatus("That would be perpetual check &mdash; AI varies&hellip;");
+      setStatus("That move would violate perpetual check — AI varies…");
       const banned = [res.best];
       for (let retry = 0; retry < 3; retry++) {
         const r2 = await fetch("/ai_exclude", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ moves, level, exclude: banned })
+          body: JSON.stringify({ moves, level, exclude: banned, fen: importedGame ? baseFen : null })
         }).then(r => r.json());
+        if (gen !== gameGen) { endThinking(); return; }
         if (!r2.ok || !r2.best || r2.best === "(none)") break;
         const f2 = idx(FILES.indexOf(r2.best[0]), +r2.best[1]);
         const t2 = idx(FILES.indexOf(r2.best[2]), +r2.best[3]);
@@ -1544,81 +2272,104 @@ async function aiMove() {
         banned.push(r2.best);
       }
     }
-    setScore(res.score, res.depth, 1);   // AI 是行棋方，引擎分已是我方视角
+    setScore(res.score, res.depth, 1);   // AI 是行棋方，引擎分已是We视角
     const cands = res.candidates || [];
     if (cands.length) {
       renderCandidates(cands, res.best, !!res.book);
     } else {
       document.getElementById("pvs").textContent = res.book
-        ? (usedTheme ? `${th.name} &cap; pro opening book (weighted by game stats)`
-                     : "Pro opening book: main lines (weighted by stats, zero delay)")
+        ? (usedTheme ? `Opening "${th.name}" ∩ pro opening book (weighted by stats)`
+                     : "Opening book: main lines (weighted by pro stats, zero delay)")
         : usedTheme
-          ? `Best in ${th.name} (compared ${res.tried} in-style moves)`
+          ? `Best in opening: ${th.name} (compared ${res.tried} in-style moves)`
           : "Main line: " + (pvToCn(res.pv, 6) || res.best);
     }
-    thinking = false;
-    document.getElementById("newgame").disabled = false;
+    if (gen !== gameGen) { endThinking(); return; }
+    endThinking();
     const tag = res.book ? "book" : `score ${fmtScore(res.score)}`;
-    applyAIMove(from, to, usedTheme ? ` (${th.name} &middot; ${tag})` : ` (${tag})`);
+    applyAIMove(from, to, usedTheme ? `（opening: ${th.name} · ${tag}）` : `（${tag}）`);
     lastAI = { ply: moveList.length, played: res.best, cands, book: !!res.book };
   } catch (e) {
-    thinking = false;
-    document.getElementById("newgame").disabled = false;
-    setStatus("Engine call failed: " + e.message, "em");
+    if (gen === gameGen) setStatus("Engine call failed: " + e.message, "em");
+    endThinking();
   }
 }
 
 async function analyzeNow() {
-  if (thinking || !board.length) return;
-  setStatus("Analyzing&hellip;");
-  const sign = turn === other(humanSide) ? 1 : -1;   // 行棋方视角 → 我方（AI 方）视角
+  if (thinking || analyzing || setupMode || !board.length) return;
+  reviewPly = null;
+  analyzing = true;
+  document.body.dataset.thinking = "1";
+  const gen = gameGen;
+  document.getElementById("stop").disabled = false;
+  document.getElementById("analyze").disabled = true;
+  setStatus("Analyzing…");
+  startProgress();
+  const sign = turn === other(humanSide) ? 1 : -1;   // 行棋方视角 → We（AI 方）视角
   try {
     const res = await fetch("/analyze", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ moves: moveList.map(m => m.uci), movetime: 2500 })
+      body: JSON.stringify({ moves: moveList.map(m => m.uci), movetime: 2500,
+                             level: +document.getElementById("level").value,
+                             fen: importedGame ? baseFen : null })
     }).then(r => r.json());
+    if (gen !== gameGen) return;      // 期间点了「Stop」或局面已变，丢弃结果
     if (!res.ok) throw new Error(res.error || "analysis failed");
     setScore(res.score, res.depth, sign);
     const lines = (res.lines || []).map((l, i) => {
       const [kind, val] = (l.score || "cp 0").split(" ");
       const v = kind === "mate" ? (+val) * sign : (+val / 100) * sign;
       const s = kind === "mate"
-        ? (v > 0 ? `we mate in ${v}` : `opponent mates in ${-v}`)
+        ? (v > 0 ? `We ${v} moves` : `They ${-v} moves`)
         : `${v >= 0 ? "+" : ""}${v.toFixed(1)} pawns`;
       const cn = pvToCn(l.pv, 5);
-      return `<b>#${i + 1}</b>&nbsp; ${s}&nbsp; ${cn || l.pv || "—"}`;
+      return `<div class="cline"><span class="clabel"><b>#${i + 1}</b> ${s}` +
+        `<span class="small">Depth ${l.depth || "—"}</span></span>` +
+        scoreBar(l.score, sign) +
+        `<span>${cn || l.pv || "—"}</span></div>`;
     });
     document.getElementById("pvs").innerHTML =
-      (lines.length ? `<b>Candidate moves</b> (our perspective, best first)<br>` : "") +
-      lines.join("<br>") || "No results";
-    setStatus(turn === humanSide ? "Your move" : "AI is thinking&hellip;");
+      (lines.length ? `<b>Current position candidates</b> (our perspective, best first)<br>` : "") +
+      lines.join("") || "No results";
+    setStatus(turn === humanSide ? "Your move" : "AI is thinking…");
   } catch (e) {
-    setStatus("Analysis failed: " + e.message, "em");
+    if (gen === gameGen) setStatus("Analysis failed: " + e.message, "em");
+  } finally {
+    analyzing = false;
+    if (!thinking) delete document.body.dataset.thinking;
+    document.getElementById("analyze").disabled = false;
+    document.getElementById("stop").disabled = true;
+    stopProgress();
   }
 }
 
 /* ================= 按钮 ================= */
 document.getElementById("newgame").onclick = () => {
+  abortSearch();                               // 作废在途请求并让引擎停止搜索
+  if (setupMode) closeSetup(true);             // 摆谱模式直接退出，不恢复旧局面
+  importedGame = false;
+  baseFen = null;
   humanSide = document.getElementById("side").value === "red" ? RED : BLK;
-  flipped = (humanSide === BLK);   // 执黑 → 黑方在下半盘
+  flipped = (humanSide === BLK);   // 执黑 → Black在下半盘
   resetBoard();
-  selected = -1; legal = []; thinking = false; gameOver = false; lastAI = null;
+  selected = -1; legal = []; gameOver = false;
   drawBoardBase();
   render();
   setScore("", 0);
   document.getElementById("pvs").textContent = "No analysis yet";
   document.getElementById("lasthint").textContent = "—";
   if (humanSide === RED) {
-    setStatus("You play Red &mdash; your move");
+    setStatus("You play Red — your move");
   } else {
-    setStatus("You play Black &mdash; AI moves first&hellip;");
+    setStatus("You play Black — AI moves first…");
     aiMove();
   }
 };
 
 document.getElementById("undo").onclick = () => {
-  if (thinking || gameOver || moveList.length === 0) return;
+  // 终局后也允许Undo：撤销最后一手并把 gameOver 复位，否则棋盘锁死
+  if (setupMode || thinking || analyzing || moveList.length === 0) return;
   const plies = turn === humanSide ? 2 : 1;
   for (let k = 0; k < plies && moveList.length; k++) {
     const kk = posKey(board, turn);          // 当前局面就是最后一手走完记录的那个
@@ -1627,36 +2378,559 @@ document.getElementById("undo").onclick = () => {
     board[m.from] = board[m.to];
     board[m.to] = m.cap || null;              // 恢复被吃棋子
     turn = other(turn);
+    if (moveSnaps.length > 1) moveSnaps.pop();  // 同步回看快照
   }
-  selected = -1; legal = []; lastAI = null;
+  gameOver = false;
+  selected = -1; legal = []; lastAI = null; reviewPly = null;
+  evalHist = evalHist.filter(h => h.ply <= moveList.length);
+  drawEvalTrend();
   render();
-  setStatus("Undone &mdash; your move");
+  setStatus(turn === humanSide ? "Undone — your move" : "Undone — AI is thinking…");
+  if (turn !== humanSide && !thinking) aiMove();
 };
 
 document.getElementById("analyze").onclick = analyzeNow;
+document.getElementById("stop").onclick = stopThinking;
+
+/* ---------- 棋谱导出 ---------- */
+function exportMoves() {
+  if (!moveList.length) { setStatus("No moves to export yet", "em"); return; }
+  const out = ["Xiangqi game record", "Start FEN: " + (baseFen || START_FEN),
+               "First move: " + (firstTurn === RED ? "Red" : "Black"), ""];
+  for (let i = 0; i < moveList.length; i++) {
+    const m = moveList[i];
+    const side = m.side || ((i % 2 === 0) ? firstTurn : other(firstTurn));
+    out.push(`${Math.floor(i / 2) + 1}. ${side === RED ? "Red" : "Black"} ${m.cn}  (${m.uci})` +
+             (m.cap ? "  captures " + (NAME[m.cap] || m.cap) : ""));
+  }
+  const blob = new Blob([out.join("\n")], { type: "text/plain;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "xiangqi-" + new Date().toISOString().replace(/[:.]/g, "-") + ".txt";
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+document.getElementById("exportMoves").onclick = exportMoves;
+
+/* 棋谱点击回看 */
+document.getElementById("moves").onclick = e => {
+  const mv = e.target.closest(".mv");
+  if (!mv) return;
+  const ply = +mv.dataset.ply;
+  if (!ply) return;
+  if (thinking || analyzing) return;   // AI 思考时不允许离开实时局面
+  gotoPly(ply);
+};
+document.getElementById("reviewExit").onclick = exitReview;
+document.addEventListener("keydown", e => {
+  if (e.key !== "Escape") return;
+  if (reviewPly !== null) { exitReview(); return; }
+  if (setupMode) closeSetup();
+});
 
 /* ================= 启动 ================= */
 document.addEventListener("pointerdown", () => audio(), { once: true });
 drawBoardBase();
 resetBoard();
 render();
+const THEME_NAMES = {
+  cyber:"Cyber Neon", wood:"Classic Wood", jade:"Jade & Gold", ink:"Ink Wash",
+  porcelain:"Blue Porcelain", nocturne:"Nocturne Violet", gold:"Obsidian Gold", sakura:"Sakura Snow"
+};
+
+/* 用主题自己的木色渐变做色卡预览，红黑两枚小圆点代表棋子 */
+function paintThemePicker(active) {
+  const grid = document.getElementById("theme");
+  if (!grid) return;
+  grid.innerHTML = Object.keys(THEME_NAMES).filter(k => THEMES[k]).map(k => {
+    const t = THEMES[k];
+    const bg = t.wood.map(([o, c]) => `${c} ${Math.round(o * 100)}%`).join(",");
+    return `<button type="button" class="tchip${k === active ? " on" : ""}" data-theme="${k}" title="Switch to ${THEME_NAMES[k]}">` +
+      `<span class="tprev" style="background:linear-gradient(150deg,${bg})">` +
+      `<i class="pr" style="background:${t.redStroke}"></i>` +
+      `<i class="pb" style="background:${t.blkStroke}"></i></span>` +
+      `<span class="tname">${THEME_NAMES[k]}</span></button>`;
+  }).join("");
+  const cap = document.getElementById("themeName");
+  if (cap) cap.innerHTML = `Theme · <b>${THEME_NAMES[active]}</b>`;
+  grid.querySelectorAll(".tchip").forEach(b => {
+    b.onclick = () => {
+      applyTheme(b.dataset.theme);
+      paintThemePicker(b.dataset.theme);
+    };
+  });
+}
+
 (function initTheme() {
   let saved = "cyber";
   try { saved = localStorage.getItem("xq_theme") || "cyber"; } catch (e) {}
   const q = new URLSearchParams(location.search).get("theme"); // ?theme=xxx 可直接指定主题（分享链接用）
   if (q && THEMES[q]) saved = q;
-  const sel = document.getElementById("theme");
-  sel.value = THEMES[saved] ? saved : "cyber";
-  applyTheme(sel.value);
-  sel.onchange = () => applyTheme(sel.value);
+  const key = THEMES[saved] ? saved : "cyber";
+  paintThemePicker(key);
+  applyTheme(key);
+})();
+(function initFX() {
+  let saved = "high";
+  try { saved = localStorage.getItem("xq_fx") || "high"; } catch (e) {}
+  if (!["off","low","high"].includes(saved)) saved = "high";
+  FX_LEVEL = saved;
+  document.body.dataset.fx = saved;
+  const fxSel = document.getElementById("fx");
+  fxSel.value = saved;
+  fxSel.onchange = () => {
+    FX_LEVEL = fxSel.value;
+    document.body.dataset.fx = fxSel.value;
+    try { localStorage.setItem("xq_fx", fxSel.value); } catch (e) {}
+    render();  // 重新画，将军圈样式才会刷新
+  };
+})();
+/* 设置持久化：Play as / Level / 套路 / 音效（主题与特效各自已有 xq_theme / xq_fx） */
+(function initSettings() {
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem("xq_settings") || "{}") || {}; } catch (e) {}
+  const setVal = (id, v) => {
+    const el = document.getElementById(id);
+    if (el && v != null) el.value = v;
+  };
+  setVal("side", saved.side);
+  setVal("level", saved.level);
+  setVal("book", saved.book);
+  const snd = document.getElementById("sound");
+  if (snd && typeof saved.sound === "boolean") snd.checked = saved.sound;
+  function saveSettings() {
+    const o = {};
+    for (const id of ["side", "level", "book"]) {
+      const el = document.getElementById(id);
+      if (el) o[id] = el.value;
+    }
+    const sn = document.getElementById("sound");
+    if (sn) o.sound = sn.checked;
+    try { localStorage.setItem("xq_settings", JSON.stringify(o)); } catch (e) {}
+  }
+  for (const id of ["side", "level", "book", "sound"]) {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener("change", saveSettings);
+  }
 })();
 fetch("/health").then(r => r.json()).then(h => {
   if (h.ok) document.querySelector(".title").innerHTML =
-    `<b>Xiangqi</b> &middot; ${h.engine} &middot; Local &amp; Offline &middot; ${h.threads} threads / ${h.hash}MB hash`;
+    `<b>Xiangqi</b> · ${h.engine} · Local & Offline · ${h.threads} threads / ${h.hash}MB hash`;
 }).catch(() => {});
 // PWA：注册 service worker（localhost 属 secure context，可离线缓存静态资源）
 if ("serviceWorker" in navigator)
   navigator.serviceWorker.register("/sw.js?v=5").catch(() => {});
+
+/* ================= Setup Position ================= */
+const PIECE_SYMBOLS = { K: "帅", A: "仕", B: "相", N: "马", R: "车", C: "炮", P: "兵" };
+const PIECE_SYMBOLS_BLK = { K: "将", A: "士", B: "象", N: "馬", R: "車", C: "砲", P: "卒" };
+
+let setupMode = false;      // 当前是否处于摆谱模式
+let setupSel = null;        // 当前选中要放置的棋子类型 { side: 'red'|'blk', kind: 'K'|'A'|... }
+let setupDrag = null;       // 正在拖动的棋子 { from: idx }
+let setupSkipClick = false; // 拖动结束后抑制一次 click
+
+/* ---------- 摆谱弹窗 ---------- */
+const setupMask = document.getElementById("setupMask");
+const setupClose = document.getElementById("setupClose");
+const setupCancel = document.getElementById("setupCancel");
+const setupApply = document.getElementById("setupApply");
+const setupEmpty = document.getElementById("setupEmpty");
+const setupStd = document.getElementById("setupStd");
+const setupCur = document.getElementById("setupCur");
+const setupTurn = document.getElementById("setupTurn");
+const setupSide = document.getElementById("setupSide");
+const setupFenBtn = document.getElementById("setupFenBtn");
+const setupFen = document.getElementById("setupFen");
+const setPiecesRed = document.getElementById("setPiecesRed");
+const setPiecesBlk = document.getElementById("setPiecesBlk");
+const pieceMenu = document.getElementById("pieceMenu");
+
+/* Red工具栏棋子 */
+const KINDS = ["K", "A", "B", "N", "R", "C", "P"];
+KINDS.forEach(k => {
+  const b = document.createElement("button");
+  b.className = "set-piece red";
+  b.dataset.side = "red";
+  b.dataset.kind = k;
+  b.textContent = PIECE_SYMBOLS[k];
+  b.onclick = () => pickPiece("red", k, b);
+  setPiecesRed.appendChild(b);
+});
+KINDS.forEach(k => {
+  const b = document.createElement("button");
+  b.className = "set-piece blk";
+  b.dataset.side = "blk";
+  b.dataset.kind = k;
+  b.textContent = PIECE_SYMBOLS_BLK[k];
+  b.onclick = () => pickPiece("blk", k, b);
+  setPiecesBlk.appendChild(b);
+});
+
+function pickPiece(side, kind, btn) {
+  setupSel = { side, kind };
+  document.querySelectorAll(".set-piece.cur").forEach(e => e.classList.remove("cur"));
+  if (btn) btn.classList.add("cur");
+}
+
+let setupOrig = null;   // 进入摆谱前的局面快照，用于「Cancel」回滚
+
+function openSetup() {
+  if (setupMode) return;   // 已在摆谱中，重复打开会覆盖快照，导致「Cancel」回滚错误
+  setupMask.classList.add("on");
+  document.body.dataset.setup = "on";
+  setupSel = null;
+  document.querySelectorAll(".set-piece.cur").forEach(e => e.classList.remove("cur"));
+  setupTurn.value = (turn === BLK) ? "black" : "red";
+  setupSide.value = (humanSide === BLK) ? "black" : "red";
+  setupOrig = {
+    board: board.slice(), turn, firstTurn, humanSide, flipped,
+    moveList: moveList.slice(), importedGame, baseFen, posHistory: Object.assign({}, posHistory)
+  };
+  selected = -1; legal = []; render();
+}
+
+function restoreSetupOrig() {
+  if (!setupOrig) return;
+  board = setupOrig.board.slice();
+  turn = setupOrig.turn;
+  firstTurn = setupOrig.firstTurn || RED;
+  humanSide = setupOrig.humanSide;
+  flipped = setupOrig.flipped;
+  moveList = setupOrig.moveList.slice();
+  importedGame = setupOrig.importedGame;
+  baseFen = setupOrig.baseFen;
+  posHistory = Object.assign({}, setupOrig.posHistory);
+  setupSide.value = (humanSide === BLK) ? "black" : "red";
+  setupTurn.value = (turn === BLK) ? "black" : "red";
+  selected = -1; legal = []; render();
+}
+
+/* Play as方：切换后立即翻转棋盘，便于按自己视角摆 */
+setupSide.onchange = () => {
+  humanSide = (setupSide.value === "red") ? RED : BLK;
+  flipped = (humanSide === BLK);
+  const main = document.getElementById("side");
+  if (main) main.value = setupSide.value;
+  render();
+};
+
+/* 面板拖动：按住标题栏移动 */
+(function makeSetupDraggable() {
+  const head = document.querySelector(".set-head");
+  const box = document.querySelector(".set-box");
+  let dragging = false, ox = 0, oy = 0;
+  head.addEventListener("pointerdown", e => {
+    if (e.target.closest("#setupClose")) return;
+    const r = box.getBoundingClientRect();
+    setupMask.style.right = "auto";
+    setupMask.style.bottom = "auto";
+    setupMask.style.left = r.left + "px";
+    setupMask.style.top = r.top + "px";
+    ox = e.clientX - r.left;
+    oy = e.clientY - r.top;
+    dragging = true;
+    e.preventDefault();
+  });
+  document.addEventListener("pointermove", e => {
+    if (!dragging) return;
+    const w = setupMask.offsetWidth, h = setupMask.offsetHeight;
+    let x = e.clientX - ox, y = e.clientY - oy;
+    x = Math.max(0, Math.min(x, innerWidth - w));
+    y = Math.max(0, Math.min(y, innerHeight - h));
+    setupMask.style.left = x + "px";
+    setupMask.style.top = y + "px";
+  });
+  document.addEventListener("pointerup", () => { dragging = false; });
+})();
+function closeSetup(keep) {
+  cancelSetupDrag();          // 关面板前清掉可能残留的拖动影子
+  setupMask.classList.remove("on");
+  document.body.dataset.setup = "";
+  pieceMenu.classList.remove("on");
+  pieceMenu.innerHTML = "";
+  if (!keep) restoreSetupOrig();
+  if (setupMode) { setupMode = false; render(); }
+}
+function enterSetupMode() {
+  setupMode = true;
+  // 作废在途的 AI 请求并停止引擎：思考中途进入摆谱，旧结果不能落到编辑中的棋板上
+  abortSearch();
+  thinking = false; analyzing = false;
+  selected = -1; legal = []; render();
+  setStatus("Setup mode: pick a piece tool, click a square; right-click empty = add; right-click a piece = delete; drag = move. Then click Start game.");
+}
+
+document.getElementById("opensetup").onclick = () => { if (setupMode) return; openSetup(); enterSetupMode(); };
+setupClose.onclick = () => closeSetup();
+setupCancel.onclick = () => closeSetup();
+
+setupEmpty.onclick = () => {
+  if (!confirm("Clear the board?")) return;
+  board = new Array(90).fill(null);
+  moveList = []; posHistory = {}; turn = RED; selected = -1; legal = [];
+  document.getElementById("capAI").textContent = "—";
+  document.getElementById("capHuman").textContent = "—";
+  document.getElementById("lasthint").textContent = "—";
+  render();
+};
+setupStd.onclick = () => { board = parseFEN(START_FEN); moveList = []; selected = -1; legal = []; render(); };
+setupCur.onclick = () => { restoreSetupOrig(); };   // 撤回本次编辑，回到进入摆谱时的局面
+
+setupFenBtn.onclick = () => {
+  const fen = setupFen.value.trim();
+  if (!fen) return;
+  try {
+    const b = parseFEN(fen);
+    board = b; moveList = []; selected = -1; legal = [];
+    // FEN 里的 turn 字段：w=红先（Xiangqi FEN 用 w/b 表示谁走）
+    const parts = fen.split(/\s+/);
+    if (parts[1] === "b") turn = BLK; else turn = RED;
+    setupTurn.value = (turn === RED) ? "red" : "black";
+    render();
+    setStatus("FEN imported. Note: only the piece layout is used; extra FEN rule fields are not supported.");
+  } catch (e) {
+    setStatus("FEN parse failed: " + e.message, "em");
+  }
+};
+
+/* 摆谱局面合法性校验：镜像皮卡鱼的 position 检查。
+   皮卡鱼遇到"仕出九宫/相过河/兵站错横线/将帅照面"会直接退出进程（不是返回错误），
+   一旦退出后续所有引擎调用都会失败，所以必须在提交前拦死。返回 null=合法，否则中文原因。 */
+function validateSetupBoard(b, firstSide) {
+  const cnt = {};
+  for (let i = 0; i < 90; i++) {
+    const p = b[i];
+    if (p) cnt[p] = (cnt[p] || 0) + 1;
+  }
+  if ((cnt.K || 0) !== 1 || (cnt.k || 0) !== 1)
+    return "Each side must have exactly one king (the engine rejects anything else).";
+  const LIMIT = { R: 2, N: 2, C: 2, A: 2, B: 2, P: 5 };
+  const CN_R = { R: "chariot", N: "horse", C: "cannon", A: "advisor", B: "elephant", P: "soldier" };
+  const CN_B = { r: "chariot", n: "horse", c: "cannon", a: "advisor", b: "elephant", p: "soldier" };
+  for (const t of Object.keys(LIMIT)) {
+    if ((cnt[t] || 0) > LIMIT[t]) return `Red${CN_R[t]} max ${LIMIT[t]}.`;
+    const lt = t.toLowerCase();
+    if ((cnt[lt] || 0) > LIMIT[t]) return `Black${CN_B[lt]} max ${LIMIT[t]}.`;
+  }
+  // 仕/士：九宫斜线五点；相/象：己侧 7 个象位
+  const ADV_R = [idx(3,0), idx(5,0), idx(4,1), idx(3,2), idx(5,2)];
+  const ADV_B = [idx(3,9), idx(5,9), idx(4,8), idx(3,7), idx(5,7)];
+  const ELE_R = [idx(2,0), idx(6,0), idx(0,2), idx(4,2), idx(8,2), idx(2,4), idx(6,4)];
+  const ELE_B = [idx(2,9), idx(6,9), idx(0,7), idx(4,7), idx(8,7), idx(2,5), idx(6,5)];
+  for (let i = 0; i < 90; i++) {
+    const p = b[i];
+    if (!p) continue;
+    const c = colOf(i), r = rowOf(i), red = isRed(p), t = p.toUpperCase();
+    if (t === "K") {
+      if (c < 3 || c > 5 || (red ? r > 2 : r < 7))
+        return red ? "The red king must stay inside the palace (files 4–6, own three ranks)."
+                   : "The black king must stay inside the palace (files 4–6, own three ranks).";
+    } else if (t === "A") {
+      if (!(red ? ADV_R : ADV_B).includes(i))
+        return red ? "Red advisors must sit on the 5 palace diagonal points."
+                   : "Black advisors must sit on the 5 palace diagonal points.";
+    } else if (t === "B") {
+      if (!(red ? ELE_R : ELE_B).includes(i))
+        return red ? "Red elephants cannot cross the river; use the 7 elephant points on their own side."
+                   : "Black elephants cannot cross the river; use the 7 elephant points on their own side.";
+    } else if (t === "P") {
+      if (red && r < 3) return "Red soldiers cannot start on their own first three ranks (rank 4 at the earliest).";
+      if (!red && r > 6) return "Black soldiers cannot start on their own first three ranks (rank 4 at the earliest).";
+    }
+  }
+  if (kingAttacked(b, other(firstSide)))
+    return "The side to move can already capture the enemy king (including facing kings). Adjust the pieces or let the other side move first.";
+  return null;
+}
+
+setupApply.onclick = () => {
+  // 局面校验：镜像皮卡鱼的位置规则（将/帅/仕/相/兵的合法点位 + 数量上限 +
+  // 先走方不能吃They将）。皮卡鱼收到非法局面会直接退出进程，必须在这里拦死
+  const firstSide = setupTurn.value === "red" ? RED : BLK;
+  const invalid = validateSetupBoard(board, firstSide);
+  if (invalid) { alert(invalid); return; }
+  // 摆谱接管
+  importedGame = true;
+  abortSearch();            // 作废在途请求并让引擎停止旧局面的搜索
+  // 应用"Play as"方
+  humanSide = (setupSide.value === "red") ? RED : BLK;
+  flipped = (humanSide === BLK);
+  const mainSide = document.getElementById("side");
+  if (mainSide) mainSide.value = setupSide.value;
+  // 应用"Who moves first"
+  const whoFirst = firstSide;
+  turn = whoFirst;
+  firstTurn = whoFirst;     // 黑先时手数奇偶/长将判定都按这个走
+  // 记录基准局面：引擎用 position fen 从这里重放，而不是 startpos
+  baseFen = boardToFEN(board, turn);
+  moveList = []; posHistory = {};
+  selected = -1; legal = []; gameOver = false;
+  moveSnaps = [board.slice()]; reviewPly = null;
+  evalHist = []; drawEvalTrend();
+  setScore("", 0);
+  document.getElementById("capAI").textContent = "—";
+  document.getElementById("capHuman").textContent = "—";
+  closeSetup(true);
+  render();
+  if (whoFirst === humanSide) {
+    setStatus("Setup complete — your move");
+  } else {
+    setStatus("Setup complete — AI moves first, thinking…");
+    setTimeout(aiMove, 100);
+  }
+};
+
+/* ---------- 右键：弹出放子/删除菜单 ---------- */
+function hidePieceMenu() { pieceMenu.classList.remove("on"); pieceMenu.innerHTML = ""; }
+document.addEventListener("click", e => {
+  if (pieceMenu.classList.contains("on") && !pieceMenu.contains(e.target)) hidePieceMenu();
+});
+
+function showPieceMenu(x, y, cellIdx) {
+  hidePieceMenu();
+  const existing = board[cellIdx];
+  if (existing) {
+    const del = document.createElement("button");
+    del.textContent = "Delete this piece (" + (sideOf(existing) === RED ? "Red" : "Black") + ")";
+    del.className = "danger";
+    del.onclick = () => { board[cellIdx] = null; render(); hidePieceMenu(); };
+    pieceMenu.appendChild(del);
+  } else {
+    const lblR = document.createElement("span"); lblR.textContent = "Red:"; pieceMenu.appendChild(lblR);
+    KINDS.forEach(k => {
+      const b = document.createElement("button");
+      b.textContent = PIECE_SYMBOLS[k];
+      b.onclick = () => { board[cellIdx] = k; render(); hidePieceMenu(); };
+      pieceMenu.appendChild(b);
+    });
+    const sep = document.createElement("span"); sep.className = "sep"; pieceMenu.appendChild(sep);
+    const lblB = document.createElement("span"); lblB.textContent = "Black:"; pieceMenu.appendChild(lblB);
+    KINDS.forEach(k => {
+      const b = document.createElement("button");
+      b.textContent = PIECE_SYMBOLS_BLK[k];
+      b.onclick = () => { board[cellIdx] = k.toLowerCase(); render(); hidePieceMenu(); };
+      pieceMenu.appendChild(b);
+    });
+  }
+  pieceMenu.style.left = "0px";
+  pieceMenu.style.top = "0px";
+  pieceMenu.classList.add("on");
+  // 防超出视口
+  const bw = pieceMenu.offsetWidth, bh = pieceMenu.offsetHeight;
+  let nx = x, ny = y;
+  if (nx + bw > innerWidth - 8) nx = Math.max(8, innerWidth - bw - 8);
+  if (ny + bh > innerHeight - 8) ny = Math.max(8, innerHeight - bh - 8);
+  pieceMenu.style.left = nx + "px";
+  pieceMenu.style.top = ny + "px";
+}
+
+/* ---------- 棋盘交互：摆谱模式下的 click / contextmenu / drag ---------- */
+svg.addEventListener("contextmenu", ev => {
+  if (!setupMode) return;
+  ev.preventDefault();
+  const { c, r } = cellFromEvent(ev);
+  if (c < 0) return;
+  showPieceMenu(ev.clientX, ev.clientY, idx(c, r));
+});
+
+/* ---------- 摆谱拖动：按住棋子 → 影子跟随光标 → 松开放下 ---------- */
+svg.addEventListener("pointerdown", ev => {
+  if (!setupMode || ev.button !== 0) return;
+  const { c, r } = cellFromEvent(ev);
+  if (c < 0) return;
+  const i = idx(c, r);
+  if (!board[i]) return;
+  setupDrag = { from: i, x0: ev.clientX, y0: ev.clientY, ghost: null, active: false };
+  try { svg.setPointerCapture(ev.pointerId); } catch (e) {}
+  ev.preventDefault();
+});
+
+function cancelSetupDrag() {
+  if (!setupDrag) return;
+  const src = svg.querySelector(`.pc[data-i="${setupDrag.from}"]`);
+  if (src) src.classList.remove("dragsrc");
+  if (setupDrag.ghost) setupDrag.ghost.remove();
+  setupDrag = null;
+}
+
+document.addEventListener("pointermove", ev => {
+  if (!setupMode || !setupDrag) return;
+  if (!setupDrag.active) {
+    // 移动超过 6px 才算拖动，否则当作普通点击（保持点选放子行为）
+    if (Math.hypot(ev.clientX - setupDrag.x0, ev.clientY - setupDrag.y0) < 6) return;
+    const src = svg.querySelector(`.pc[data-i="${setupDrag.from}"]`);
+    if (!src) { setupDrag = null; return; }
+    setupDrag.active = true;
+    src.classList.add("dragsrc");
+    // 克隆整颗棋子做跟随影子（保留主题渐变/描边/字形）
+    const ghost = src.cloneNode(true);
+    ghost.classList.remove("dragsrc", "selp", "slide");
+    ghost.removeAttribute("data-i");
+    ghost.classList.add("dragghost");
+    svg.appendChild(ghost);
+    setupDrag.ghost = ghost;
+  }
+  const dx = ev.clientX - setupDrag.x0;
+  const dy = ev.clientY - setupDrag.y0;
+  setupDrag.ghost.style.transform = `translate(${dx}px, ${dy}px)`;
+});
+
+document.addEventListener("pointerup", ev => {
+  if (!setupMode || !setupDrag) return;
+  try { svg.releasePointerCapture(ev.pointerId); } catch (e) {}
+  const drag = setupDrag;
+  setupDrag = null;
+  if (!drag.active) return;   // 没拖动 → 交给 click 走「选中放子」逻辑
+  const src = svg.querySelector(`.pc[data-i="${drag.from}"]`);
+  if (src) src.classList.remove("dragsrc");
+  if (drag.ghost) drag.ghost.remove();
+  const cell = cellFromEvent(ev);
+  setupSkipClick = true;      // 拖动结束后浏览器会补发一次 click，必须抑制
+  if (cell.c < 0) { render(); return; }   // 拖出棋盘：Cancel，棋子回原位
+  const to = idx(cell.c, cell.r);
+  if (to !== drag.from) {
+    board[to] = board[drag.from];   // 摆谱不校验走法，允许覆盖落点
+    board[drag.from] = null;
+  }
+  render();
+});
+
+/* ---------- 复用工具：从鼠标事件算格子坐标 ---------- */
+function cellFromEvent(ev) {
+  const rect = svg.getBoundingClientRect();
+  const x = ev.clientX - rect.left, y = ev.clientY - rect.top;
+  let c = Math.round((x - M) / CELL), r = Math.round((9 - (y - M) / CELL));
+  if (flipped) { c = 8 - c; r = 9 - r; }
+  if (c < 0 || c > 8 || r < 0 || r > 9) return { c: -1, r: -1 };
+  return { c, r };
+}
+
+/* ---------- 摆谱专用 click 处理（原 click 因 setupMode 已跳过） ---------- */
+svg.addEventListener("click", ev => {
+  if (!setupMode) return;
+  if (setupSkipClick) { setupSkipClick = false; return; }
+  const { c, r } = cellFromEvent(ev);
+  if (c < 0) return;
+  const i = idx(c, r);
+  if (setupSel) {
+    board[i] = setupSel.side === "blk" ? setupSel.kind.toLowerCase() : setupSel.kind;
+    render();
+  }
+});
+
+/* ---------- 快捷键 ---------- */
+document.addEventListener("keydown", e => {
+  if (!setupMode) return;
+  const tag = (e.target && e.target.tagName || "").toLowerCase();
+  if (tag === "input" || tag === "select" || tag === "textarea") return;
+  const k = e.key.toLowerCase();
+  if (k === "escape") { e.preventDefault(); if (setupDrag) { cancelSetupDrag(); return; } closeSetup(); return; }
+  if (k === "e") { e.preventDefault(); setupEmpty.onclick(); return; }
+  if (k === "n") { e.preventDefault(); setupStd.onclick(); return; }
+  if (k === "s") { e.preventDefault(); setupApply.onclick(); return; }
+});
+
 </script>
 </body>
 </html>

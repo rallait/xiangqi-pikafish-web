@@ -3,12 +3,15 @@
 本地中国象棋 AI 桥接服务（Pikafish UCI 引擎 -> 浏览器棋盘）
 仅监听 127.0.0.1，不访问外网。
 """
+import atexit
 import json
 import os
 import queue
+import re
 import subprocess
 import sys
 import threading
+import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -24,11 +27,43 @@ NNUE_FILE = os.path.join(ENGINE_DIR, "pikafish.nnue")
 
 HOST = "127.0.0.1"
 PORT = 8731
-THREADS = 8
-HASH_MB = 512
+
+
+def _mem_available_mb():
+    """尽量读取系统可用内存；取不到就返回 None。"""
+    try:
+        with open("/proc/meminfo", "r", encoding="utf-8") as f:
+            for line in f:
+                if line.startswith("MemAvailable:"):
+                    return int(line.split()[1]) // 1024
+    except OSError:
+        pass
+    return None
+
+
+def adaptive_engine_config():
+    """按 CPU 核数与可用内存自适应线程数 / 哈希大小（都有硬上限，避免吃满机器）。"""
+    cpus = os.cpu_count() or 4
+    threads = max(1, min(8, cpus - 1 if cpus > 2 else cpus))
+    mem = _mem_available_mb()
+    if mem:
+        hash_mb = max(64, min(512, mem // 8))
+    else:
+        hash_mb = 256
+    return threads, hash_mb
+
+
+THREADS, HASH_MB = adaptive_engine_config()
 
 # 难度 -> 每步思考时间(毫秒)
 LEVELS = {1: 80, 2: 200, 3: 600, 4: 2000, 5: 6000}
+# 难度 -> 引擎限强（入门不能只靠缩短思考时间，否则残局仍可能秒杀）
+SKILL_LEVEL = {1: 0, 2: 3, 3: 8, 4: 14, 5: 20}
+UCI_ELO = {1: 800, 2: 1100, 3: 1500, 4: 1900, 5: 2400}
+LEVEL_MIN, LEVEL_MAX = 1, 5
+MOVETIME_MIN, MOVETIME_MAX = 100, 30000
+REQUEST_MAX_BYTES = 1 << 20          # 请求体上限 1MB
+UCI_RE = re.compile(r"^[a-i][0-9][a-i][0-9]$")
 
 import random
 RNG = random.Random()
@@ -45,10 +80,35 @@ BOOK_MAX_PLY = 24   # 库只覆盖前 12 回合
 
 def adapt_mt(level, moves):
     """越下越强：中残局随回合数自动加时（开局 1x → 中局 1.3x → 残局/缠斗 1.6x）。"""
-    base = LEVELS.get(level, 600)
+    base = LEVELS.get(clamp_int(level, 3, LEVEL_MIN, LEVEL_MAX), 600)
     n = len(moves)
     f = 1.0 if n < 20 else (1.3 if n < 60 else 1.6)
     return int(base * f)
+
+
+def clamp_int(value, default, lo, hi):
+    """把外部传入的数值收敛到安全区间；解析失败用默认值。"""
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        return default
+    return max(lo, min(hi, n))
+
+
+def uci_list(value, limit=64):
+    """只保留合法的 UCI 着法（a0a1 形式），去重并限长，其它一律丢弃。"""
+    out = []
+    if not isinstance(value, (list, tuple)):
+        return out
+    for m in value:
+        if not isinstance(m, str):
+            continue
+        m = m.strip()
+        if UCI_RE.match(m) and m not in out:
+            out.append(m)
+        if len(out) >= limit:
+            break
+    return out
 
 
 def book_probe(moves):
@@ -245,9 +305,36 @@ class Engine:
                      "score": "", "pv": "", "elapsed": 0, "movetime": 0}
         self.name = ""
         self.nnue = ""
+        self.nnue_ok = False
+        self.skill = None                      # 当前已下发的 Skill Level，避免每步重复 setoption
+        self._closing = False
         self.start()
+        # 进程看门狗：引擎意外退出时自动重启，避免服务从此所有调用全部失败
+        threading.Thread(target=self._watchdog, daemon=True).start()
+
+    def _watchdog(self):
+        while not self._closing:
+            time.sleep(1.0)
+            p = self.proc
+            if p is None or self._closing:
+                continue
+            if p.poll() is not None:
+                try:
+                    with self.lock:
+                        if not self._closing and self.proc is p and self.proc.poll() is not None:
+                            print("[engine] 进程已退出，正在重启…", flush=True)
+                            self._restart()
+                except Exception as ex:   # 重启失败不拖垮看门狗
+                    print("[engine] 重启失败: %s" % ex, flush=True)
+                    time.sleep(2.0)
 
     def start(self):
+        if self._closing:
+            raise RuntimeError("engine shutting down")
+        if not os.path.isfile(ENGINE_EXE):
+            raise RuntimeError("找不到引擎：%s" % ENGINE_EXE)
+        if not os.path.isfile(NNUE_FILE):
+            print("[engine] 警告：未找到 NNUE 权重 %s" % NNUE_FILE, flush=True)
         if os.name != "nt":
             # 仓库里的引擎二进制是 100644（Windows 上 git 默认不带执行位），
             # macOS / Linux clone 后 Popen 会 PermissionError，启动前补上 +x。
@@ -267,8 +354,8 @@ class Engine:
             bufsize=1,
             creationflags=0x08000000 if os.name == "nt" else 0,  # CREATE_NO_WINDOW（仅 Windows）
         )
+        self.skill = None
         threading.Thread(target=self._reader, daemon=True).start()
-        import time
         time.sleep(0.3)   # 给引擎一点启动时间
         self.send("uci")
         for line in self.read_until(lambda l: l == "uciok", 15):
@@ -278,9 +365,14 @@ class Engine:
         self.send("setoption name Hash value %d" % HASH_MB)
         self.send("setoption name EvalFile value %s" % NNUE_FILE)
         self.send("isready")
+        self.nnue = ""
         for line in self.read_until(lambda l: l == "readyok", 20):
             if "NNUE evaluation using" in line:
                 self.nnue = line.strip()
+        # NNUE 加载状态校验：没有拿到 NNUE 行说明权重没加载成功，评分会明显异常
+        self.nnue_ok = bool(self.nnue)
+        if not self.nnue_ok:
+            print("[engine] 警告：未检测到 NNUE 加载成功（评估可能不准确）", flush=True)
         self.send("ucinewgame")
         self.send("isready")
         self.read_until(lambda l: l == "readyok", 20)
@@ -368,10 +460,26 @@ class Engine:
         except queue.Empty:
             pass
 
-    def _go(self, moves, movetime, multipv, searchmoves=None, fen=None):
-        import time
+    def _apply_skill(self, level):
+        """按难度下发引擎限强参数（入门/初级不靠短思考硬压）。"""
+        lv = clamp_int(level, 3, LEVEL_MIN, LEVEL_MAX)
+        skill = SKILL_LEVEL.get(lv, 8)
+        if self.skill == skill:
+            return
+        self.send("setoption name Skill Level value %d" % skill)
+        if lv <= 2:
+            self.send("setoption name UCI_LimitStrength value true")
+            self.send("setoption name UCI_Elo value %d" % UCI_ELO.get(lv, 800))
+        else:
+            self.send("setoption name UCI_LimitStrength value false")
+        self.skill = skill
+        self.send("isready")
+        self.read_until(lambda l: l == "readyok", 10)
+
+    def _go(self, moves, movetime, multipv, searchmoves=None, fen=None, level=None):
         self.drain()
         self.stop_evt.clear()
+        self._apply_skill(level)
         if multipv > 1:
             self.send("setoption name MultiPV value %d" % multipv)
             self.send("isready")
@@ -386,7 +494,7 @@ class Engine:
         # 用户可能在 isready 阶段就点了停止：直接返回空结果，不发 go
         if self.stop_evt.is_set():
             out = {"best": "", "score": "", "depth": 0, "pv": "", "aborted": True,
-                   "engine": self.name, "nnue": self.nnue}
+                   "engine": self.name, "nnue": self.nnue, "nnue_ok": self.nnue_ok}
             if multipv > 1:
                 out["lines"] = []
             self.live = {**self.live, "active": False}
@@ -400,7 +508,11 @@ class Engine:
         self.live = {"active": True, "depth": 0, "nodes": 0, "nps": 0,
                      "score": "", "pv": "", "elapsed": 0, "movetime": movetime}
         lines = []
+        got_best = False
         deadline = t0 + movetime / 1000.0 + 20
+        last_output = t0
+        # 超时看门狗：引擎长时间一行输出都没有（卡死/崩溃），主动中止并重启
+        stall_limit = max(30.0, movetime / 1000.0 + 15)
         while time.time() < deadline:
             try:
                 # 轮询间隔压到 0.25s：引擎若中途崩溃（非法局面会让皮卡鱼直接退出），
@@ -409,15 +521,22 @@ class Engine:
             except queue.Empty:
                 if self.proc.poll() is not None:
                     raise RuntimeError("engine process died during search")
+                if time.time() - last_output > stall_limit:
+                    self.request_stop()
+                    raise RuntimeError("engine search stalled")
                 continue
+            last_output = time.time()
             lines.append(line)
             if line.startswith("info"):
                 self._note_live(line, t0)
             if line.startswith("bestmove"):
+                got_best = True
                 break
         else:
             if self.proc.poll() is not None:
                 raise RuntimeError("engine process died during search")
+        if not got_best and not self.stop_evt.is_set():
+            raise RuntimeError("engine search timeout")
         self.live = {**self.live, "active": False,
                      "elapsed": round(time.time() - t0, 1)}
         # 彻底等待 bestmove 被消费，并清空残留输出
@@ -444,9 +563,11 @@ class Engine:
             p = ""
             for i, tok in enumerate(parts):
                 if tok == "depth" and i + 1 < len(parts):
-                    d = int(parts[i + 1])
+                    try: d = int(parts[i + 1])
+                    except ValueError: d = 0
                 elif tok == "multipv" and i + 1 < len(parts):
-                    mpv = int(parts[i + 1])
+                    try: mpv = int(parts[i + 1])
+                    except ValueError: mpv = 1
                 elif tok == "score" and i + 2 < len(parts):
                     sc = parts[i + 1] + " " + parts[i + 2]
                 elif tok == "pv":
@@ -460,25 +581,25 @@ class Engine:
                         score = sc
                         pv = p
         out = {"best": best, "score": score, "depth": depth, "pv": pv,
-               "engine": self.name, "nnue": self.nnue}
+               "engine": self.name, "nnue": self.nnue, "nnue_ok": self.nnue_ok}
         if multipv > 1:
             out["lines"] = [elo_lines[k] for k in sorted(elo_lines)]
         return out
 
-    def play(self, moves, movetime, searchmoves=None, multipv=1, fen=None):
+    def play(self, moves, movetime, searchmoves=None, multipv=1, fen=None, level=None):
         # MultiPV 切换由 _go 内部用 setoption+isready 完成并复位，无需重启引擎
         # （重启每次白白浪费 ~1.1s 启动时间；实测连续 MultiPV 调用管道干净）
         with self.lock:
-            return self._go(moves, movetime, multipv, searchmoves, fen=fen)
+            return self._go(moves, movetime, multipv, searchmoves, fen=fen, level=level)
 
-    def analyze(self, moves, movetime, fen=None):
+    def analyze(self, moves, movetime, fen=None, level=None):
         with self.lock:
-            return self._go(moves, movetime, 3, fen=fen)
+            return self._go(moves, movetime, 3, fen=fen, level=level)
 
     # 套路内最优着法若已明显亏损（AI 视角低于该值），视为套路不适用，交还引擎自由发挥
     THEME_GIVEUP_CP = -60
 
-    def themed(self, moves, allowed, movetime, exclude=None, force=False, fen=None):
+    def themed(self, moves, allowed, movetime, exclude=None, force=False, fen=None, level=None):
         """一次 MultiPV 搜索，从引擎排序结果里挑第一个属于套路集合的着法。
         只 go 一次，避免连续 go 导致的引擎管道污染；score 是 AI 自己视角。
         若套路内最优也已明显亏损，返回空让前端 fallback 到自由发挥。
@@ -487,7 +608,7 @@ class Engine:
         with self.lock:
             n = min(max(len(allowed) + 2, 6), 12)
             try:
-                r = self._go(moves, movetime, n, fen=fen)
+                r = self._go(moves, movetime, n, fen=fen, level=level)
             except RuntimeError:
                 self._restart()
                 return {"best": "", "score": "", "depth": 0, "tried": 0, "theme": True}
@@ -511,7 +632,7 @@ class Engine:
                 targets = [u for u in allowed if u not in excl]
                 if targets:
                     try:
-                        r2 = self._go(moves, movetime, 1, searchmoves=targets, fen=fen)
+                        r2 = self._go(moves, movetime, 1, searchmoves=targets, fen=fen, level=level)
                     except RuntimeError:
                         self._restart()
                         return {"best": "", "score": "", "depth": 0,
@@ -526,13 +647,13 @@ class Engine:
                     "tried": len(lines), "theme": True,
                     "candidates": cand_list(lines)}
 
-    def excluding(self, moves, exclude, movetime, fen=None):
+    def excluding(self, moves, exclude, movetime, fen=None, level=None):
         """不做套路限制，仅从全部着法里挑第一个不在 exclude 中的（用于规避长将）。
         MultiPV 覆盖数随排除表动态加大，保证排除表较大时也有非禁着可选。"""
         with self.lock:
             n = min(max(len(exclude) + 4, 12), 24)
             try:
-                r = self._go(moves, movetime, n, fen=fen)
+                r = self._go(moves, movetime, n, fen=fen, level=level)
             except RuntimeError:
                 self._restart()
                 return {"best": "", "score": "", "depth": 0, "tried": 0}
@@ -559,17 +680,37 @@ class Engine:
             self.proc.kill()
         except Exception:
             pass
-        import time
         time.sleep(0.2)
         self.proc = None
         self.q = queue.Queue()
         self.start()
 
     def stop(self):
+        self._closing = True
         try:
             self.send("quit")
         except Exception:
             pass
+        time.sleep(0.1)
+        try:
+            if self.proc and self.proc.poll() is None:
+                self.proc.kill()
+        except Exception:
+            pass
+
+
+def shutdown_engine():
+    """进程退出钩子：关掉引擎子进程，避免留下孤儿进程。"""
+    global ENGINE
+    if ENGINE is not None:
+        try:
+            ENGINE.stop()
+        except Exception:
+            pass
+        ENGINE = None
+
+
+atexit.register(shutdown_engine)
 
 
 ENGINE = None
@@ -578,6 +719,11 @@ ENGINE = None
 def get_engine():
     global ENGINE
     if ENGINE is None or ENGINE.proc is None or ENGINE.proc.poll() is not None:
+        if ENGINE is not None:
+            try:
+                ENGINE.stop()      # 先让旧引擎的看门狗退出，避免它把进程又拉起来
+            except Exception:
+                pass
         ENGINE = Engine()
     return ENGINE
 
@@ -589,8 +735,8 @@ def engine_call(fn):
         return fn(get_engine())
     except RuntimeError:
         try:
-            if ENGINE and ENGINE.proc:
-                ENGINE.proc.kill()
+            if ENGINE:
+                ENGINE.stop()      # 关闭旧实例（含看门狗），避免遗留进程
         except Exception:
             pass
         ENGINE = None
@@ -609,8 +755,15 @@ STATIC_FILES = {
 
 
 class Handler(BaseHTTPRequestHandler):
-    def log_message(self, *a):
-        pass
+    def log_message(self, fmt, *args):
+        # 请求日志：跳过 /progress 轮询（每 250ms 一次），其余正常打印
+        try:
+            if self.path.split("?")[0] == "/progress":
+                return
+            print("[%s] %s %s" % (time.strftime("%H:%M:%S"), self.client_address[0],
+                                 fmt % args), flush=True)
+        except Exception:
+            pass
 
     def _json(self, obj, code=200):
         data = json.dumps(obj, ensure_ascii=False).encode("utf-8")
@@ -638,7 +791,7 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path == "/health":
             e = get_engine()
             self._json({"ok": True, "engine": e.name, "nnue": e.nnue,
-                        "threads": THREADS, "hash": HASH_MB,
+                        "nnue_ok": e.nnue_ok, "threads": THREADS, "hash": HASH_MB,
                         "book": len(BOOK_TREE)})
         elif self.path.split("?")[0] in STATIC_FILES:
             fname, ctype = STATIC_FILES[self.path.split("?")[0]]
@@ -658,28 +811,46 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"ok": False, "error": "not found"}, 404)
 
     def do_POST(self):
-        n = int(self.headers.get("Content-Length") or 0)
-        body = json.loads(self.rfile.read(n) or b"{}")
+        # Content-Length 上限：防止超大请求把内存打满
         try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except (TypeError, ValueError):
+            self._json({"ok": False, "error": "invalid Content-Length"}, 400)
+            return
+        if n < 0 or n > REQUEST_MAX_BYTES:
+            self._json({"ok": False, "error": "request too large"}, 413)
+            return
+        raw = self.rfile.read(n) if n else b"{}"
+        try:
+            body = json.loads(raw or b"{}")
+        except (ValueError, UnicodeDecodeError):
+            self._json({"ok": False, "error": "invalid json"}, 400)
+            return
+        if not isinstance(body, dict):
+            self._json({"ok": False, "error": "json object required"}, 400)
+            return
+        try:
+            path = self.path.split("?")[0]
             # 摆谱导入的局面：前端传基准 FEN，引擎用 position fen 重放，而不是 startpos
             fen = body.get("fen")
-            if not isinstance(fen, str) or "/" not in fen:
+            if not isinstance(fen, str) or "/" not in fen or len(fen) > 200:
                 fen = None
-            if fen and self.path != "/stop":
+            if fen and path != "/stop":
                 # 皮卡鱼收到非法局面会打印 CRITICAL ERROR 并直接退出进程，
                 # 之后所有引擎调用全部失败——必须在发给引擎前拦死
                 bad = validate_setup_fen(fen)
                 if bad:
                     self._json({"ok": False, "error": "摆谱局面不合法：" + bad}, 400)
                     return
-            if self.path == "/stop":
+            if path == "/stop":
                 # 不等搜索锁：直接往引擎写 stop，让当前 go 提前吐出 bestmove
                 e = ENGINE
                 if e is not None:
                     e.request_stop()
                 self._json({"ok": True})
-            elif self.path == "/ai":
-                moves = body.get("moves") or []
+            elif path == "/ai":
+                moves = uci_list(body.get("moves"), 512)
+                level = clamp_int(body.get("level"), 3, LEVEL_MIN, LEVEL_MAX)
                 # 截图导入的局面带 nobook：跳过职业开局库，直接引擎分析当前形势
                 node = None if body.get("nobook") else book_probe(moves)
                 if node:
@@ -688,18 +859,19 @@ class Handler(BaseHTTPRequestHandler):
                                 "score": "", "depth": 0, "pv": "", "book": True,
                                 "candidates": [{"uci": u, "wvl": w} for u, w in top]})
                     return
-                mt = adapt_mt(int(body.get("level", 3)), moves)
-                sm = [s for s in (body.get("searchmoves") or [])
-                      if isinstance(s, str) and len(s) == 4][:64]
-                res = engine_call(lambda e: e.play(moves, mt, sm or None, 3, fen=fen))
+                mt = adapt_mt(level, moves)
+                sm = uci_list(body.get("searchmoves"), 64)
+                res = engine_call(lambda e: e.play(moves, mt, sm or None, 3,
+                                                   fen=fen, level=level))
                 lines = res.pop("lines", None) or []
                 res["candidates"] = cand_list(lines)
                 self._json({"ok": True, **res})
-            elif self.path == "/ai_theme":
-                moves = body.get("moves") or []
-                allow = [m for m in (body.get("allow") or []) if isinstance(m, str) and len(m) >= 4][:10]
+            elif path == "/ai_theme":
+                moves = uci_list(body.get("moves"), 512)
+                level = clamp_int(body.get("level"), 3, LEVEL_MIN, LEVEL_MAX)
+                allow = uci_list(body.get("allow"), 10)
                 force = bool(body.get("force"))
-                exclude = [m for m in (body.get("exclude") or []) if isinstance(m, str) and len(m) >= 4][:12]
+                exclude = uci_list(body.get("exclude"), 12)
                 if not allow:
                     self._json({"ok": False, "error": "empty allow list"}, 400)
                     return
@@ -715,17 +887,23 @@ class Handler(BaseHTTPRequestHandler):
                                     "tried": len(inter), "theme": True, "book": True,
                                     "candidates": [{"uci": u, "wvl": w} for u, w in top3]})
                         return
-                mt = adapt_mt(int(body.get("level", 3)), moves)
-                self._json({"ok": True, **engine_call(lambda e: e.themed(moves, allow, mt, exclude, force, fen=fen))})
-            elif self.path == "/ai_exclude":
-                moves = body.get("moves") or []
-                exclude = [m for m in (body.get("exclude") or []) if isinstance(m, str) and len(m) >= 4][:64]
-                mt = adapt_mt(int(body.get("level", 3)), moves)
-                self._json({"ok": True, **engine_call(lambda e: e.excluding(moves, exclude, mt, fen=fen))})
-            elif self.path == "/analyze":
-                moves = body.get("moves") or []
-                mt = int(body.get("movetime", 2500))
-                self._json({"ok": True, **engine_call(lambda e: e.analyze(moves, mt, fen=fen))})
+                mt = adapt_mt(level, moves)
+                self._json({"ok": True, **engine_call(
+                    lambda e: e.themed(moves, allow, mt, exclude, force,
+                                       fen=fen, level=level))})
+            elif path == "/ai_exclude":
+                moves = uci_list(body.get("moves"), 512)
+                level = clamp_int(body.get("level"), 3, LEVEL_MIN, LEVEL_MAX)
+                exclude = uci_list(body.get("exclude"), 64)
+                mt = adapt_mt(level, moves)
+                self._json({"ok": True, **engine_call(
+                    lambda e: e.excluding(moves, exclude, mt, fen=fen, level=level))})
+            elif path == "/analyze":
+                moves = uci_list(body.get("moves"), 512)
+                level = clamp_int(body.get("level"), 3, LEVEL_MIN, LEVEL_MAX)
+                mt = clamp_int(body.get("movetime"), 2500, MOVETIME_MIN, MOVETIME_MAX)
+                self._json({"ok": True, **engine_call(
+                    lambda e: e.analyze(moves, mt, fen=fen, level=level))})
             else:
                 self._json({"ok": False, "error": "not found"}, 404)
         except Exception as ex:

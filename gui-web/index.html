@@ -478,6 +478,7 @@
   @keyframes hintBreathe{0%,100%{opacity:.55}50%{opacity:1}}
   .pc.slide{transition:transform .3s cubic-bezier(.18,.9,.3,1.12)}
   /* 摆谱拖动：原位置棋子压暗，克隆影子跟随光标 */
+  body[data-setup="on"] #board{touch-action:none;cursor:grab}
   .pc.dragsrc{opacity:.26}
   .dragghost{pointer-events:none;opacity:.96;
              filter:drop-shadow(0 9px 9px rgba(0,0,0,.42));cursor:grabbing}
@@ -521,6 +522,7 @@
   .setgroup>*:not(summary):first-of-type{margin-top:12px}
   .setgroup>*:not(summary):last-child{margin-bottom:14px}
   .h3-note{margin-left:auto;font-size:11px;font-weight:400;color:var(--small)}
+  .mini{padding:2px 8px;font-size:11px;border-radius:6px;margin-left:6px;box-shadow:none}
 
   /* ===== 回看提示条 ===== */
   .review{display:flex;align-items:center;gap:8px;margin-bottom:8px;padding:6px 8px;
@@ -539,6 +541,13 @@
   /* ===== 标题书法感 ===== */
   .title b{font-family:"KaiTi","STKaiti","Microsoft YaHei",serif;font-weight:700}
 
+  /* 781–960px（延伸到 1000px）：原本棋盘 560 + 面板 335 会横向溢出，改让棋盘收缩 */
+  @media (max-width:1000px) and (min-width:781px){
+    .wrap{gap:14px;padding:14px}
+    .boardbox{max-width:560px}
+    .panel{width:300px}
+    #board{width:min(560px,calc(100vw - 390px));height:auto}
+  }
   @media (max-width:780px){
     .wrap{padding:8px;gap:10px}
     .boardbox{width:100%;max-width:100%;box-sizing:border-box;padding:10px}
@@ -702,7 +711,7 @@
     </div>
 
     <div class="card">
-      <h3>着法记录<span class="h3-note">点任意一步可回看</span></h3>
+      <h3>着法记录<span class="h3-note">点任意一步可回看</span><button id="exportMoves" class="mini" title="导出当前棋谱为文本文件">导出棋谱</button></h3>
       <div class="review" id="reviewBar" hidden>
         <span id="reviewText">回看中</span>
         <button id="reviewExit">回到当前</button>
@@ -891,6 +900,7 @@ function themeCandidates() {
 /* ================= 棋盘状态 ================= */
 let board = [];
 let turn = RED;
+let firstTurn = RED;    // 本局先走方：摆谱可设黑先，手数奇偶必须按它判断而不是固定红先
 let humanSide = RED;
 let flipped = false;   // 执黑时棋盘翻转 180°：黑方在下半盘
 let moveList = [];      // {from,to,uci,cn,piece}
@@ -957,6 +967,7 @@ function boardToFEN(b, side) {
 function resetBoard() {
   board = parseFEN(START_FEN);
   turn = RED;
+  firstTurn = RED;
   moveList = []; selected = -1; legal = []; gameOver = false;
   posHistory = {};
   posHistory[posKey(board, turn)] = 1;
@@ -976,14 +987,53 @@ function recordPosition() {
   return posHistory[k];
 }
 
-/* 某方最近连续"自己每步都将军"的回合数（从最新一手往回数） */
+/* 某方最近连续"自己每步都将军"的回合数（从最新一手往回数）。
+   走子方以每手记录的 side 为准；旧数据没有 side 时用 firstTurn 推导，
+   不能死按 i%2 —— 摆谱黑先时红方会落在偶数手，奇偶判断正好反了。 */
 function checkStreakOf(side) {
   let n = 0;
   for (let i = moveList.length - 1; i >= 0; i--) {
-    const mvSide = (i % 2 === 0) ? RED : BLK;
+    const mv = moveList[i];
+    const mvSide = mv.side || ((i % 2 === 0) ? firstTurn : other(firstTurn));
     if (mvSide !== side) continue;
-    if (moveList[i].gaveCheck) n++;
+    if (mv.gaveCheck) n++;
     else break;
+  }
+  return n;
+}
+
+/* 某方最近连续"自己每步都在捉子"的回合数（长捉判定用）。 */
+function chaseStreakOf(side) {
+  let n = 0;
+  for (let i = moveList.length - 1; i >= 0; i--) {
+    const mv = moveList[i];
+    const mvSide = mv.side || ((i % 2 === 0) ? firstTurn : other(firstTurn));
+    if (mvSide !== side) continue;
+    if (mv.gaveChase && !mv.gaveCheck) n++;
+    else break;
+  }
+  return n;
+}
+
+/* 走完这步后，side 是否正在威胁吃对方有分量的子（不含将/帅与兵卒）。
+   长捉判定用简化口径：连续捉子 + 三次重复即判该方违规。 */
+function isChasing(b, side) {
+  const enemy = other(side);
+  for (const m of pseudoMoves(b, side)) {
+    const q = b[m.to];
+    if (!q || sideOf(q) !== enemy) continue;
+    const t = q.toUpperCase();
+    if (t !== "K" && t !== "P") return true;
+  }
+  return false;
+}
+
+/* 距离最近一次吃子已经走了多少手（半回合）。六十回合 = 双方各 60 手 = 120 手。 */
+function pliesSinceCapture() {
+  let n = 0;
+  for (let i = moveList.length - 1; i >= 0; i--) {
+    if (moveList[i].cap) break;
+    n++;
   }
   return n;
 }
@@ -1482,26 +1532,27 @@ function drawLastMove() {
   const p2x = tx + Math.cos(ang - Math.PI/2) * hw, p2y = ty + Math.sin(ang - Math.PI/2) * hw;
   g.appendChild(el("polygon", { points:`${hx},${hy} ${p1x},${p1y} ${p2x},${p2y}`,
     fill:color, opacity:.92 }));
-  // 着法文字标签
+  // 着法文字标签：单独成组，最后再叠到所有棋子之上，避免被棋子盖住
   const label = m.cn;
   const bw = Math.max(46, label.length * 15 + 14), bh = 22;
   let bx = x2 - bw / 2, by = y2 + R + 6;
   if (by + bh > 616) by = y2 - R - 6 - bh;
   if (bx < 6) bx = 6;
   if (bx + bw > 554) bx = 554 - bw;
-  g.appendChild(el("rect", { x:bx, y:by, width:bw, height:bh, rx:6,
+  const lg = el("g", { class:"mvlabel" });
+  lg.appendChild(el("rect", { x:bx, y:by, width:bw, height:bh, rx:6,
     fill: m.byAI ? TH.aiBadge : TH.humanBadge,
     stroke:color, "stroke-width":1 }));
   const t = el("text", { class:"movebadge", x:bx + bw/2, y:by + bh/2 + 5,
     "text-anchor":"middle", "font-size":13.5, fill:color, "font-weight":600,
     style: TH.badgeGlow ? "text-shadow:0 0 6px currentColor" : "" });
   t.textContent = label;
-  g.appendChild(t);
-  svg.appendChild(g);
+  lg.appendChild(t);
+  svg.appendChild(lg);
 }
 
 function drawPieces() {
-  [...svg.querySelectorAll(".pc,.hint,.sel,.mvfx,.chkpulse,.chkspin,.chksoft,.fxtra")].forEach(n => n.remove());
+  [...svg.querySelectorAll(".pc,.hint,.sel,.mvfx,.mvlabel,.chkpulse,.chkspin,.chksoft,.fxtra")].forEach(n => n.remove());
   drawLastMove();
   const live = reviewPly === null;
   const bd = viewBoard();
@@ -1572,6 +1623,9 @@ function drawPieces() {
     const a = pendingAnim; pendingAnim = null;
     playSlideFx(a);
   }
+  // 着法标签最后叠加，保证永远压在棋子/提示圈之上
+  const ml = svg.querySelector(".mvlabel");
+  if (ml) svg.appendChild(ml);
 }
 
 /* ---- A1：落子滑行动画 + 吃子碎裂特效（双方落子通用） ---- */
@@ -1726,8 +1780,10 @@ function renderMoves() {
     const cls = reviewPly === null
       ? (i === moveList.length - 1 ? " cur" : "")
       : (i === curPly - 1 ? " rev" : "");
-    html += `<span class="mv${cls}" data-ply="${i + 1}"><b>${i % 2 === 0 ? (Math.floor(i/2)+1) + "." : "…"}</b> ${moveList[i].cn}</span> `;
-    if (i % 2 === 1) html += "<br>";
+    const mvSide = moveList[i].side || ((i % 2 === 0) ? firstTurn : other(firstTurn));
+    const roundStart = mvSide === firstTurn;   // 每回合的第一手才标回合号（黑先时标黑）
+    html += `<span class="mv${cls}" data-ply="${i + 1}"><b>${roundStart ? (Math.floor(i/2)+1) + "." : "…"}</b> ${moveList[i].cn}</span> `;
+    if (!roundStart) html += "<br>";
   }
   box.innerHTML = html;
   if (reviewPly === null) box.scrollTop = box.scrollHeight;
@@ -1922,22 +1978,25 @@ function startProgress() {
 }
 
 /* 中止 AI / 分析的当前搜索：先作废在途响应，再让引擎提前吐出 bestmove */
-function stopThinking() {
-  if (!thinking && !analyzing) return;
+function abortSearch() {
   gameGen++;
   thinking = false;
   analyzing = false;
   endThinking();
   lastAI = null;
-  setStatus("已停止思考，可以悔棋、分析局面或开始新对局");
   fetch("/stop", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })
     .catch(() => {});
+}
+function stopThinking() {
+  if (!thinking && !analyzing) return;
+  abortSearch();
+  setStatus("已停止思考，可以悔棋、分析局面或开始新对局");
 }
 
 /* ================= 交互 ================= */
 svg.addEventListener("click", ev => {
   if (reviewPly !== null) { exitReview(); return; }   // 回看中：点棋盘即回到当前
-  if (setupMode || !board.length || thinking || gameOver) return;
+  if (setupMode || analyzing || !board.length || thinking || gameOver) return;
   if (turn !== humanSide) return;
   const rect = svg.getBoundingClientRect();
   const x = ev.clientX - rect.left, y = ev.clientY - rect.top;
@@ -1962,6 +2021,7 @@ function uciOf(from, to) {
 }
 
 function doHumanMove(from, to) {
+  if (analyzing) return;   // 分析期间锁定落子，避免分析结果落到另一盘棋上
   // 防线：非法着法（走错方/不合法）绝不发引擎——Pikafish 收到非法着会直接退出
   if (!board[from] || sideOf(board[from]) !== humanSide) return;
   if (!legalMovesFrom(board, from, humanSide).some(m => m.to === to)) return;
@@ -1970,7 +2030,9 @@ function doHumanMove(from, to) {
   const capP = board[to];
   board = applyMove(board, from, to);
   const gaveCheck = kingAttacked(board, other(humanSide));
-  moveList.push({ from, to, uci: uciOf(from, to), cn, byAI:false, gaveCheck, cap: capP });
+  const gaveChase = !gaveCheck && isChasing(board, humanSide);
+  moveList.push({ from, to, uci: uciOf(from, to), cn, byAI:false, side:humanSide,
+                  gaveCheck, gaveChase, cap: capP });
   pushSnap();
   selected = -1; legal = [];
   turn = other(turn);
@@ -1995,7 +2057,7 @@ function checkGameEnd() {
     flashBanner(inCheck ? "绝杀" : "困毙", "mate");
     return true;
   }
-  // 三次重复局面：长将方负；双方循环将军或无人长打则和
+  // 三次重复局面：长将方负、长捉方负；双方互打或无人长打则和
   const k = posKey(board, turn);
   if ((posHistory[k] || 0) >= 3) {
     const rStreak = checkStreakOf(RED), bStreak = checkStreakOf(BLK);
@@ -2003,7 +2065,20 @@ function checkGameEnd() {
     if (rStreak >= 2 && bStreak >= 2) setStatus("对局结束：双方循环将军（长打），判和棋");
     else if (rStreak >= 2) setStatus("对局结束：红方长将违规，黑方胜");
     else if (bStreak >= 2) setStatus("对局结束：黑方长将违规，红方胜");
-    else setStatus("对局结束：三次重复局面，和棋");
+    else {
+      // 没有长将：再看是否单方/双方连续捉子（长捉）
+      const rChase = chaseStreakOf(RED), bChase = chaseStreakOf(BLK);
+      if (rChase >= 2 && bChase >= 2) setStatus("对局结束：双方循环长捉，判和棋");
+      else if (rChase >= 2) setStatus("对局结束：红方长捉违规，黑方胜");
+      else if (bChase >= 2) setStatus("对局结束：黑方长捉违规，红方胜");
+      else setStatus("对局结束：三次重复局面，和棋");
+    }
+    return true;
+  }
+  // 六十回合和棋：连续 60 个回合（双方各 60 手 = 120 手）没有吃子
+  if (pliesSinceCapture() >= 120) {
+    gameOver = true;
+    setStatus("对局结束：连续六十回合无吃子，判和棋");
     return true;
   }
   if (inCheck) {
@@ -2021,7 +2096,10 @@ function applyAIMove(from, to, suffix) {
   const capP = board[to];
   board = applyMove(board, from, to);
   const gaveCheck = kingAttacked(board, humanSide);
-  moveList.push({ from, to, uci: uciOf(from, to), cn, byAI:true, gaveCheck, cap: capP });
+  const aiSide = other(humanSide);
+  const gaveChase = !gaveCheck && isChasing(board, aiSide);
+  moveList.push({ from, to, uci: uciOf(from, to), cn, byAI:true, side:aiSide,
+                  gaveCheck, gaveChase, cap: capP });
   pushSnap();
   turn = other(turn);
   recordPosition();
@@ -2056,7 +2134,7 @@ function renderCandidates(cands, played, bookMode) {
 
 /* 点击候选 → 撤掉 AI 刚走的那手，改走所选候选（仅当 AI 一手是最新着时有效） */
 function pickCandidate(uci) {
-  if (!lastAI || thinking) return;
+  if (!lastAI || thinking || analyzing) return;
   if (moveList.length !== lastAI.ply || !moveList.length ||
       !moveList[moveList.length - 1].byAI) return;
   if (uci === lastAI.played) return;
@@ -2232,7 +2310,9 @@ async function analyzeNow() {
     const res = await fetch("/analyze", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ moves: moveList.map(m => m.uci), movetime: 2500, fen: importedGame ? baseFen : null })
+      body: JSON.stringify({ moves: moveList.map(m => m.uci), movetime: 2500,
+                             level: +document.getElementById("level").value,
+                             fen: importedGame ? baseFen : null })
     }).then(r => r.json());
     if (gen !== gameGen) return;      // 期间点了「停止思考」或局面已变，丢弃结果
     if (!res.ok) throw new Error(res.error || "分析失败");
@@ -2266,14 +2346,14 @@ async function analyzeNow() {
 
 /* ================= 按钮 ================= */
 document.getElementById("newgame").onclick = () => {
-  gameGen++;                                   // 作废在途的 AI 请求
+  abortSearch();                               // 作废在途请求并让引擎停止搜索
   if (setupMode) closeSetup(true);             // 摆谱模式直接退出，不恢复旧局面
   importedGame = false;
   baseFen = null;
   humanSide = document.getElementById("side").value === "red" ? RED : BLK;
   flipped = (humanSide === BLK);   // 执黑 → 黑方在下半盘
   resetBoard();
-  selected = -1; legal = []; endThinking(); gameOver = false; lastAI = null;
+  selected = -1; legal = []; gameOver = false;
   drawBoardBase();
   render();
   setScore("", 0);
@@ -2288,7 +2368,8 @@ document.getElementById("newgame").onclick = () => {
 };
 
 document.getElementById("undo").onclick = () => {
-  if (setupMode || thinking || gameOver || moveList.length === 0) return;
+  // 终局后也允许悔棋：撤销最后一手并把 gameOver 复位，否则棋盘锁死
+  if (setupMode || thinking || analyzing || moveList.length === 0) return;
   const plies = turn === humanSide ? 2 : 1;
   for (let k = 0; k < plies && moveList.length; k++) {
     const kk = posKey(board, turn);          // 当前局面就是最后一手走完记录的那个
@@ -2299,15 +2380,37 @@ document.getElementById("undo").onclick = () => {
     turn = other(turn);
     if (moveSnaps.length > 1) moveSnaps.pop();  // 同步回看快照
   }
+  gameOver = false;
   selected = -1; legal = []; lastAI = null; reviewPly = null;
   evalHist = evalHist.filter(h => h.ply <= moveList.length);
   drawEvalTrend();
   render();
-  setStatus("已悔棋，轮到你走棋");
+  setStatus(turn === humanSide ? "已悔棋，轮到你走棋" : "已悔棋，AI 思考中…");
+  if (turn !== humanSide && !thinking) aiMove();
 };
 
 document.getElementById("analyze").onclick = analyzeNow;
 document.getElementById("stop").onclick = stopThinking;
+
+/* ---------- 棋谱导出 ---------- */
+function exportMoves() {
+  if (!moveList.length) { setStatus("还没有可导出的着法", "em"); return; }
+  const out = ["中国象棋棋谱", "起始 FEN: " + (baseFen || START_FEN),
+               "先走: " + (firstTurn === RED ? "红方" : "黑方"), ""];
+  for (let i = 0; i < moveList.length; i++) {
+    const m = moveList[i];
+    const side = m.side || ((i % 2 === 0) ? firstTurn : other(firstTurn));
+    out.push(`${Math.floor(i / 2) + 1}. ${side === RED ? "红" : "黑"} ${m.cn}  (${m.uci})` +
+             (m.cap ? "  吃" + (NAME[m.cap] || m.cap) : ""));
+  }
+  const blob = new Blob([out.join("\n")], { type: "text/plain;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "xiangqi-" + new Date().toISOString().replace(/[:.]/g, "-") + ".txt";
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+document.getElementById("exportMoves").onclick = exportMoves;
 
 /* 棋谱点击回看 */
 document.getElementById("moves").onclick = e => {
@@ -2382,6 +2485,34 @@ function paintThemePicker(active) {
     render();  // 重新画，将军圈样式才会刷新
   };
 })();
+/* 设置持久化：我执 / 难度 / 套路 / 音效（主题与特效各自已有 xq_theme / xq_fx） */
+(function initSettings() {
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem("xq_settings") || "{}") || {}; } catch (e) {}
+  const setVal = (id, v) => {
+    const el = document.getElementById(id);
+    if (el && v != null) el.value = v;
+  };
+  setVal("side", saved.side);
+  setVal("level", saved.level);
+  setVal("book", saved.book);
+  const snd = document.getElementById("sound");
+  if (snd && typeof saved.sound === "boolean") snd.checked = saved.sound;
+  function saveSettings() {
+    const o = {};
+    for (const id of ["side", "level", "book"]) {
+      const el = document.getElementById(id);
+      if (el) o[id] = el.value;
+    }
+    const sn = document.getElementById("sound");
+    if (sn) o.sound = sn.checked;
+    try { localStorage.setItem("xq_settings", JSON.stringify(o)); } catch (e) {}
+  }
+  for (const id of ["side", "level", "book", "sound"]) {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener("change", saveSettings);
+  }
+})();
 fetch("/health").then(r => r.json()).then(h => {
   if (h.ok) document.querySelector(".title").innerHTML =
     `<b>中国象棋</b> · ${h.engine} · 本地离线 · ${h.threads}线程/${h.hash}MB哈希`;
@@ -2453,7 +2584,7 @@ function openSetup() {
   setupTurn.value = (turn === BLK) ? "black" : "red";
   setupSide.value = (humanSide === BLK) ? "black" : "red";
   setupOrig = {
-    board: board.slice(), turn, humanSide, flipped,
+    board: board.slice(), turn, firstTurn, humanSide, flipped,
     moveList: moveList.slice(), importedGame, baseFen, posHistory: Object.assign({}, posHistory)
   };
   selected = -1; legal = []; render();
@@ -2463,6 +2594,7 @@ function restoreSetupOrig() {
   if (!setupOrig) return;
   board = setupOrig.board.slice();
   turn = setupOrig.turn;
+  firstTurn = setupOrig.firstTurn || RED;
   humanSide = setupOrig.humanSide;
   flipped = setupOrig.flipped;
   moveList = setupOrig.moveList.slice();
@@ -2488,7 +2620,7 @@ setupSide.onchange = () => {
   const head = document.querySelector(".set-head");
   const box = document.querySelector(".set-box");
   let dragging = false, ox = 0, oy = 0;
-  head.addEventListener("mousedown", e => {
+  head.addEventListener("pointerdown", e => {
     if (e.target.closest("#setupClose")) return;
     const r = box.getBoundingClientRect();
     setupMask.style.right = "auto";
@@ -2500,7 +2632,7 @@ setupSide.onchange = () => {
     dragging = true;
     e.preventDefault();
   });
-  document.addEventListener("mousemove", e => {
+  document.addEventListener("pointermove", e => {
     if (!dragging) return;
     const w = setupMask.offsetWidth, h = setupMask.offsetHeight;
     let x = e.clientX - ox, y = e.clientY - oy;
@@ -2509,7 +2641,7 @@ setupSide.onchange = () => {
     setupMask.style.left = x + "px";
     setupMask.style.top = y + "px";
   });
-  document.addEventListener("mouseup", () => { dragging = false; });
+  document.addEventListener("pointerup", () => { dragging = false; });
 })();
 function closeSetup(keep) {
   cancelSetupDrag();          // 关面板前清掉可能残留的拖动影子
@@ -2522,10 +2654,9 @@ function closeSetup(keep) {
 }
 function enterSetupMode() {
   setupMode = true;
-  // 作废在途的 AI 请求：思考中途进入摆谱，旧结果不能落到编辑中的棋板上
-  gameGen++;
-  endThinking();
-  lastAI = null;
+  // 作废在途的 AI 请求并停止引擎：思考中途进入摆谱，旧结果不能落到编辑中的棋板上
+  abortSearch();
+  thinking = false; analyzing = false;
   selected = -1; legal = []; render();
   setStatus("摆谱模式：点工具栏选棋子 → 点格放置；右键空格=放子；右键棋子=删除；拖动=移动。完成后点「开始对弈」");
 }
@@ -2621,7 +2752,7 @@ setupApply.onclick = () => {
   if (invalid) { alert(invalid); return; }
   // 摆谱接管
   importedGame = true;
-  gameGen++;            // 作废在途请求
+  abortSearch();            // 作废在途请求并让引擎停止旧局面的搜索
   // 应用"我执"方
   humanSide = (setupSide.value === "red") ? RED : BLK;
   flipped = (humanSide === BLK);
@@ -2630,10 +2761,11 @@ setupApply.onclick = () => {
   // 应用"谁先走"
   const whoFirst = firstSide;
   turn = whoFirst;
+  firstTurn = whoFirst;     // 黑先时手数奇偶/长将判定都按这个走
   // 记录基准局面：引擎用 position fen 从这里重放，而不是 startpos
   baseFen = boardToFEN(board, turn);
   moveList = []; posHistory = {};
-  selected = -1; legal = []; endThinking(); gameOver = false; lastAI = null;
+  selected = -1; legal = []; gameOver = false;
   moveSnaps = [board.slice()]; reviewPly = null;
   evalHist = []; drawEvalTrend();
   setScore("", 0);
@@ -2703,13 +2835,15 @@ svg.addEventListener("contextmenu", ev => {
 });
 
 /* ---------- 摆谱拖动：按住棋子 → 影子跟随光标 → 松开放下 ---------- */
-svg.addEventListener("mousedown", ev => {
+svg.addEventListener("pointerdown", ev => {
   if (!setupMode || ev.button !== 0) return;
   const { c, r } = cellFromEvent(ev);
   if (c < 0) return;
   const i = idx(c, r);
   if (!board[i]) return;
   setupDrag = { from: i, x0: ev.clientX, y0: ev.clientY, ghost: null, active: false };
+  try { svg.setPointerCapture(ev.pointerId); } catch (e) {}
+  ev.preventDefault();
 });
 
 function cancelSetupDrag() {
@@ -2720,7 +2854,7 @@ function cancelSetupDrag() {
   setupDrag = null;
 }
 
-document.addEventListener("mousemove", ev => {
+document.addEventListener("pointermove", ev => {
   if (!setupMode || !setupDrag) return;
   if (!setupDrag.active) {
     // 移动超过 6px 才算拖动，否则当作普通点击（保持点选放子行为）
@@ -2742,8 +2876,9 @@ document.addEventListener("mousemove", ev => {
   setupDrag.ghost.style.transform = `translate(${dx}px, ${dy}px)`;
 });
 
-document.addEventListener("mouseup", ev => {
+document.addEventListener("pointerup", ev => {
   if (!setupMode || !setupDrag) return;
+  try { svg.releasePointerCapture(ev.pointerId); } catch (e) {}
   const drag = setupDrag;
   setupDrag = null;
   if (!drag.active) return;   // 没拖动 → 交给 click 走「选中放子」逻辑

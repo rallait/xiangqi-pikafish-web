@@ -34,7 +34,7 @@ Top-tier engine · 51,101-node professional opening book · clickable candidate 
 
 ## Features
 
-- **Strong engine**: Pikafish 2026-09-06, 8 threads / 512MB hash, five difficulty levels (default: 2s/move, thinking time scales up as the game deepens)
+- **Strong engine**: Pikafish 2026-09-06, threads and hash adapt to CPU/memory (capped at 8 threads / 512MB), five difficulty levels (default: 2s/move; thinking time scales up as the game deepens; the beginner level uses engine strength limiting rather than only a shorter search)
 - **Professional opening book**: a 51,101-node tree translated from Eleeye's `BOOK.DAT`, weighted by real professional game statistics — zero-latency master-level openings
 - **Clickable candidate moves**: every AI move shows its top-3 candidates (Chinese notation + score + score bar + follow-up lines); **click any candidate to make the AI play that move instead**
 - **Manual position setup**: drop, right-click to add/remove, drag pieces anywhere, keyboard shortcuts (E clear / N start position / S play / Esc exit) and FEN import; usable mid-game, with "I play" and "who moves first" selectors — the engine then plays straight from that position with no book or repertoire
