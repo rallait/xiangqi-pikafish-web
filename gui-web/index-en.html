@@ -1043,6 +1043,8 @@ function wouldBeLongCheck(from, to) {
   const aiSide = other(humanSide);
   const b2 = applyMove(board, from, to);
   if (!kingAttacked(b2, humanSide)) return false;      // 这步不是将军，无妨
+  // 绝杀优先：走完对方无棋可走（将死/困毙），对局立即结束，不存在长将违规
+  if (allLegalMoves(b2, humanSide).length === 0) return false;
   const k = posKey(b2, humanSide);                     // 走完后轮到人类
   if ((posHistory[k] || 0) < 2) return false;          // 走完才第3次才算重复循环
   return checkStreakOf(aiSide) >= 2;                   // AI 前两个自己回合都在将
@@ -2202,7 +2204,12 @@ async function aiMove() {
   let quietUcis = null;
   if (aiStreak >= 2) {
     const all = allLegalMoves(board, aiSide);
-    const quiet = all.filter(m => !kingAttacked(applyMove(board, m.from, m.to), humanSide));
+    // 闲着保留；将军着里若能绝杀（走完对方无棋可走）也保留，否则排除
+    const quiet = all.filter(m => {
+      const b2 = applyMove(board, m.from, m.to);
+      if (!kingAttacked(b2, humanSide)) return true;
+      return allLegalMoves(b2, humanSide).length === 0;
+    });
     if (quiet.length && quiet.length < all.length) {
       quietUcis = quiet.map(m => uciOf(m.from, m.to));
       setStatus(`AI has checked ${aiStreak} times in a row — varying its plan…`);
@@ -2213,10 +2220,14 @@ async function aiMove() {
   let res = null, usedTheme = false;
   try {
     if (quietUcis) {
-      // 排除所有将军着：引擎只能在闲着里选最优，等于强制换思路（实测 Pikafish
-      // 忽略 searchmoves，所以用排除法而不是限定搜索集合）
+      // 排除所有"非绝杀的将军着"：引擎只能在闲着/绝杀里选最优，等于强制换思路
+      // （实测 Pikafish 忽略 searchmoves，所以用排除法而不是限定搜索集合）
       const checks = allLegalMoves(board, aiSide)
-        .filter(m => kingAttacked(applyMove(board, m.from, m.to), humanSide))
+        .filter(m => {
+          const b2 = applyMove(board, m.from, m.to);
+          if (!kingAttacked(b2, humanSide)) return false;
+          return allLegalMoves(b2, humanSide).length > 0;   // 绝杀着法不排除
+        })
         .map(m => uciOf(m.from, m.to));
       const r = await fetch("/ai_exclude", {
         method: "POST",
