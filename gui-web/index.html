@@ -635,6 +635,7 @@
       </div>
       <div class="row" style="gap:14px">
         <label class="sw"><input type="checkbox" id="sound" checked> 落子音效</label>
+        <label class="sw"><input type="checkbox" id="arrow" checked> 走子箭头</label>
         <label class="sw" style="gap:6px">动效
           <select id="fx" style="background:var(--input-bg);color:var(--input-color);border:1px solid var(--input-border);border-radius:5px;padding:1px 4px;font-size:12px">
             <option value="off">静</option>
@@ -906,6 +907,7 @@ let flipped = false;   // 执黑时棋盘翻转 180°：黑方在下半盘
 let moveList = [];      // {from,to,uci,cn,piece}
 let lastAI = null;      // AI 最近一次决策 {ply, played, cands, book}——候选着法可点击改走
 let pendingAnim = null; // 待播放的落子动画 {from,to,capP}，双方落子都会设置，由 drawPieces 消费
+let showArrow = true;   // 是否显示走子路径箭头（设置里可关）
 let selected = -1;
 let legal = [];         // 当前选中棋子的合法目标
 let thinking = false;
@@ -1521,19 +1523,21 @@ function drawLastMove() {
   // 终点脉冲
   g.appendChild(el("circle", { class:"lastmove-pulse", cx:x2, cy:y2, r:R+3,
     fill:"none", stroke:m.byAI ? TH.ai : TH.human, "stroke-width":4 }));
-  // 走子路径箭头
-  const ang = Math.atan2(y2 - y1, x2 - x1);
-  const sx = x1 + Math.cos(ang) * (R + 3), sy = y1 + Math.sin(ang) * (R + 3);
-  const tx = x2 - Math.cos(ang) * (R + 7), ty = y2 - Math.sin(ang) * (R + 7);
-  const color = m.byAI ? TH.ai : TH.human;
-  g.appendChild(el("line", { x1:sx, y1:sy, x2:tx, y2:ty, stroke:color,
-    "stroke-width":5, "stroke-linecap":"round", opacity:.92 }));
-  const hl = 15, hw = 10.5;
-  const hx = tx + Math.cos(ang) * hl, hy = ty + Math.sin(ang) * hl;
-  const p1x = tx + Math.cos(ang + Math.PI/2) * hw, p1y = ty + Math.sin(ang + Math.PI/2) * hw;
-  const p2x = tx + Math.cos(ang - Math.PI/2) * hw, p2y = ty + Math.sin(ang - Math.PI/2) * hw;
-  g.appendChild(el("polygon", { points:`${hx},${hy} ${p1x},${p1y} ${p2x},${p2y}`,
-    fill:color, opacity:.92 }));
+  const color = m.byAI ? TH.ai : TH.human;   // 箭头与标签共用的行棋方色
+  // 走子路径箭头（可在设置里关闭）
+  if (showArrow) {
+    const ang = Math.atan2(y2 - y1, x2 - x1);
+    const sx = x1 + Math.cos(ang) * (R + 3), sy = y1 + Math.sin(ang) * (R + 3);
+    const tx = x2 - Math.cos(ang) * (R + 7), ty = y2 - Math.sin(ang) * (R + 7);
+    g.appendChild(el("line", { x1:sx, y1:sy, x2:tx, y2:ty, stroke:color,
+      "stroke-width":5, "stroke-linecap":"round", opacity:.92 }));
+    const hl = 15, hw = 10.5;
+    const hx = tx + Math.cos(ang) * hl, hy = ty + Math.sin(ang) * hl;
+    const p1x = tx + Math.cos(ang + Math.PI/2) * hw, p1y = ty + Math.sin(ang + Math.PI/2) * hw;
+    const p2x = tx + Math.cos(ang - Math.PI/2) * hw, p2y = ty + Math.sin(ang - Math.PI/2) * hw;
+    g.appendChild(el("polygon", { points:`${hx},${hy} ${p1x},${p1y} ${p2x},${p2y}`,
+      fill:color, opacity:.92 }));
+  }
   // 着法文字标签：单独成组，最后再叠到所有棋子之上，避免被棋子盖住
   const label = m.cn;
   const bw = Math.max(46, label.length * 15 + 14), bh = 22;
@@ -1550,7 +1554,8 @@ function drawLastMove() {
     style: TH.badgeGlow ? "text-shadow:0 0 6px currentColor" : "" });
   t.textContent = label;
   lg.appendChild(t);
-  svg.appendChild(lg);
+  svg.appendChild(g);     // 起讫高亮 + 脉冲 + 箭头（修复 b350cc5 漏 append 导致箭头消失）
+  svg.appendChild(lg);    // 着法标签最后叠加，压在棋子之上
 }
 
 function drawPieces() {
@@ -2509,6 +2514,8 @@ function paintThemePicker(active) {
   setVal("book", saved.book);
   const snd = document.getElementById("sound");
   if (snd && typeof saved.sound === "boolean") snd.checked = saved.sound;
+  const arrow = document.getElementById("arrow");
+  if (arrow && typeof saved.arrow === "boolean") { arrow.checked = saved.arrow; showArrow = saved.arrow; }
   function saveSettings() {
     const o = {};
     for (const id of ["side", "level", "book"]) {
@@ -2517,11 +2524,13 @@ function paintThemePicker(active) {
     }
     const sn = document.getElementById("sound");
     if (sn) o.sound = sn.checked;
+    const ar = document.getElementById("arrow");
+    if (ar) { o.arrow = ar.checked; showArrow = ar.checked; }
     try { localStorage.setItem("xq_settings", JSON.stringify(o)); } catch (e) {}
   }
-  for (const id of ["side", "level", "book", "sound"]) {
+  for (const id of ["side", "level", "book", "sound", "arrow"]) {
     const el = document.getElementById(id);
-    if (el) el.addEventListener("change", saveSettings);
+    if (el) el.addEventListener("change", () => { saveSettings(); if (id === "arrow") render(); });
   }
 })();
 fetch("/health").then(r => r.json()).then(h => {
@@ -2530,7 +2539,7 @@ fetch("/health").then(r => r.json()).then(h => {
 }).catch(() => {});
 // PWA：注册 service worker（localhost 属 secure context，可离线缓存静态资源）
 if ("serviceWorker" in navigator)
-  navigator.serviceWorker.register("/sw.js?v=5").catch(() => {});
+  navigator.serviceWorker.register("/sw.js?v=6").catch(() => {});
 
 /* ================= 手动摆谱 ================= */
 const PIECE_SYMBOLS = { K: "帅", A: "仕", B: "相", N: "马", R: "车", C: "炮", P: "兵" };
