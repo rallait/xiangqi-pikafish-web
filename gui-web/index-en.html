@@ -914,6 +914,10 @@ let thinking = false;
 let analyzing = false;   // 「Analyze」也在跑引擎，停止按钮同样能中止
 let gameOver = false;
 let gameGen = 0;   // 局面代际：导入截图时自增，使在途的 AI 结果失效
+let aiToken = 0;   // AI request token — bumped on every start/abort. A stale request
+                   // must never call endThinking(), or it unlocks the in-flight one
+                   // and an old move lands on a changed board (AI playing the wrong side).
+let aiRejectStreak = 0;   // consecutive rejected AI moves — circuit breaker against retry loops
 let importedGame = false;   // 本局是Setup Position导入的：禁用套路与职业开局库，一切按当前形势由引擎分析
 let baseFen = null;         // 摆谱导入时的基准局面：引擎从它重放 moves，而不是从 startpos
 let moveSnaps = [];         // moveSnaps[i] = 走完第 i 手后的局面；[0] 是开局局面（棋谱回看用）
@@ -1987,6 +1991,8 @@ function startProgress() {
 /* 中止 AI / 分析的当前搜索：先作废在途响应，再让引擎提前吐出 bestmove */
 function abortSearch() {
   gameGen++;
+  aiToken++;
+  aiRejectStreak = 0;
   thinking = false;
   analyzing = false;
   endThinking();
@@ -2029,6 +2035,7 @@ function uciOf(from, to) {
 
 function doHumanMove(from, to) {
   if (analyzing) return;   // 分析期间锁定落子，避免分析结果落到另一盘棋上
+  if (turn !== humanSide) return;                        // not your turn — reject
   // 防线：非法着法（走错方/不合法）绝不发引擎——Pikafish 收到非法着会直接退出
   if (!board[from] || sideOf(board[from]) !== humanSide) return;
   if (!legalMovesFrom(board, from, humanSide).some(m => m.to === to)) return;
@@ -2097,13 +2104,35 @@ function checkGameEnd() {
   return false;
 }
 
+/* Move ownership check: `from` must hold a piece of `side` and the move must be
+   legal for that side. Every source (stale engine reply, candidate, theme) must
+   pass this before touching the board — otherwise a move computed for an old
+   position would move the opponent's piece (looks like the AI plays the wrong side). */
+function isLegalMoveFor(from, to, side) {
+  if (!(from >= 0 && from < 90 && to >= 0 && to < 90)) return false;
+  const p = board[from];
+  if (!p || sideOf(p) !== side) return false;
+  return legalMovesFrom(board, from, side).some(m => m.to === to);
+}
+
 function applyAIMove(from, to, suffix) {
+  const aiSide = other(humanSide);
+  // Last line of defence: never apply a move that isn't the AI's own legal move
+  if (turn !== aiSide || !isLegalMoveFor(from, to, aiSide)) {
+    if (++aiRejectStreak > 2) {
+      setStatus("Engine kept returning an illegal move — auto-retry stopped. Try New Game or Undo.", "em");
+      return false;
+    }
+    setStatus("Ignored a move that doesn't belong to the AI — rethinking…", "em");
+    if (!gameOver && !thinking) setTimeout(() => { if (!gameOver && !thinking) aiMove(); }, 0);
+    return false;
+  }
+  aiRejectStreak = 0;
   const cn = moveToCN(board, from, to);
   const cap = !!board[to];
   const capP = board[to];
   board = applyMove(board, from, to);
   const gaveCheck = kingAttacked(board, humanSide);
-  const aiSide = other(humanSide);
   const gaveChase = !gaveCheck && isChasing(board, aiSide);
   moveList.push({ from, to, uci: uciOf(from, to), cn, byAI:true, side:aiSide,
                   gaveCheck, gaveChase, cap: capP });
@@ -2114,9 +2143,10 @@ function applyAIMove(from, to, suffix) {
   pendingAnim = { from, to, capP };
   render();
   playMoveSound(true, cap);
-  if (checkGameEnd()) return;
+  if (checkGameEnd()) return true;
   if (gaveCheck) flashBanner("Check!", "check");
   setStatus(`Your move`);
+  return true;
 }
 
 /* ---------- 候选着法：渲染 + 点击改走 ---------- */
@@ -2147,6 +2177,11 @@ function pickCandidate(uci) {
   if (uci === lastAI.played) return;
   const c = lastAI.cands.find(x => x.uci === uci);
   if (!c) return;
+  const from = idx(FILES.indexOf(uci[0]), +uci[1]);
+  const to = idx(FILES.indexOf(uci[2]), +uci[3]);
+  const aiSide = other(humanSide);
+  const beforeBoard = board.slice();         // snapshot before undoing the AI move
+  aiToken++;                                 // invalidate any in-flight AI request
   const kk = posKey(board, turn);            // 回滚三次重复计数（与Undo同一套逻辑）
   if (posHistory[kk] > 0) posHistory[kk]--;
   const m = moveList.pop();
@@ -2155,16 +2190,26 @@ function pickCandidate(uci) {
   turn = other(turn);
   if (moveSnaps.length > 1) moveSnaps.pop();
   gameOver = false;
-  const from = idx(FILES.indexOf(uci[0]), +uci[1]);
-  const to = idx(FILES.indexOf(uci[2]), +uci[3]);
+  // The candidate must also belong to the AI and be legal (stale candidates
+  // would otherwise move the opponent's piece on a changed board)
+  if (!isLegalMoveFor(from, to, aiSide)) {
+    board = beforeBoard;                     // full rollback: keep the AI's move
+    moveList.push(m);
+    turn = other(turn);
+    posHistory[kk] = (posHistory[kk] || 0) + 1;
+    if (moveSnaps.length) moveSnaps.push(board.slice());
+    render();
+    setStatus("Candidate no longer fits this position — ignored", "em");
+    return;
+  }
   const cnCand = pvToCn(uci, 1) || uci;      // 趁棋盘还是走前局面翻译中文
   // 长将防护（与 AI 自动走棋同一道检查）：这手若构成长将违规，AI 会当场判负，禁止改走
   if (wouldBeLongCheck(from, to)) {
-    const piece = board[m.from];             // 还原 AI 原着法
-    board[m.to] = piece;
-    board[m.from] = m.cap || null;
+    board = beforeBoard;                     // full rollback: keep the AI's move
+    moveList.push(m);
     turn = other(turn);
-    recordPosition();
+    posHistory[kk] = (posHistory[kk] || 0) + 1;
+    if (moveSnaps.length) moveSnaps.push(board.slice());
     render();
     setStatus(`「${cnCand}」would violate perpetual check — kept the original move`);
     return;
@@ -2182,6 +2227,13 @@ async function aiMove() {
   thinking = true;
   document.body.dataset.thinking = "1";
   const gen = gameGen;
+  const tok = ++aiToken;                    // token for this request
+  const posSig = moveList.map(m => m.uci).join(" ");   // position fingerprint at request time
+  // Stale when the board generation moved on, or a newer request took over
+  const stale = () => gen !== gameGen || tok !== aiToken;
+  // Only the newest request may release `thinking`; a stale one releasing it
+  // would unlock the UI while the current request is still in flight
+  const releaseIfMine = () => { if (tok === aiToken) endThinking(); };
   lastAI = null;
   document.getElementById("newgame").disabled = true;
   document.getElementById("stop").disabled = false;
@@ -2194,7 +2246,7 @@ async function aiMove() {
   if (sig) {
     setStatus(`AI Using "${sig.name}" — playing the signature move…`);
     await new Promise(r => setTimeout(r, 300));
-    if (gen !== gameGen) { endThinking(); return; }
+    if (stale()) { releaseIfMine(); return; }
     endThinking();
     setScore("", 0);
     document.getElementById("pvs").textContent = `Opening: ${sig.name} signature move`;
@@ -2249,7 +2301,7 @@ async function aiMove() {
       if (r.ok && r.best) { res = r; usedTheme = true; }
       else if (r.ok) setStatus(`「${th.name}」No good opening moves here — AI plays freely…`);
     }
-    if (gen !== gameGen) { endThinking(); return; }   // 停止/重开：不要再发后续请求
+    if (stale()) { releaseIfMine(); return; }   // 停止/重开：不要再发后续请求
     if (!res) {
       res = await fetch("/ai", {
         method: "POST",
@@ -2258,13 +2310,15 @@ async function aiMove() {
       }).then(r => r.json());
       if (!res.ok) throw new Error(res.error || "engine error");
     }
-    if (gen !== gameGen) { endThinking(); return; }
-    if (res.best === "(none)" || !res.best) {
+    if (stale()) { releaseIfMine(); return; }
+    if (res.best === "(none)") {
       gameOver = true;
       setStatus("Game over: AI has no moves — you win");
       endThinking();
       return;
     }
+    // An empty bestmove usually means the search was aborted — never declare a win on it
+    if (!res.best) throw new Error("No move returned (search may have been aborted)");
     let from = idx(FILES.indexOf(res.best[0]), +res.best[1]);
     let to = idx(FILES.indexOf(res.best[2]), +res.best[3]);
     // 长将预防：若这步会构成长将违规（局面第3次重复且AI连续在将），排除它重新选
@@ -2277,7 +2331,7 @@ async function aiMove() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ moves, level, exclude: banned, fen: importedGame ? baseFen : null })
         }).then(r => r.json());
-        if (gen !== gameGen) { endThinking(); return; }
+        if (stale()) { releaseIfMine(); return; }
         if (!r2.ok || !r2.best || r2.best === "(none)") break;
         const f2 = idx(FILES.indexOf(r2.best[0]), +r2.best[1]);
         const t2 = idx(FILES.indexOf(r2.best[2]), +r2.best[3]);
@@ -2300,14 +2354,15 @@ async function aiMove() {
           ? `Best in opening: ${th.name} (compared ${res.tried} in-style moves)`
           : "Main line: " + (pvToCn(res.pv, 6) || res.best);
     }
-    if (gen !== gameGen) { endThinking(); return; }
+    // Final check before applying: board unchanged and no newer request took over
+    if (stale() || posSig !== moveList.map(m => m.uci).join(" ")) { releaseIfMine(); return; }
     endThinking();
     const tag = res.book ? "book" : `score ${fmtScore(res.score)}`;
     applyAIMove(from, to, usedTheme ? `（opening: ${th.name} · ${tag}）` : `（${tag}）`);
     lastAI = { ply: moveList.length, played: res.best, cands, book: !!res.book };
   } catch (e) {
-    if (gen === gameGen) setStatus("Engine call failed: " + e.message, "em");
-    endThinking();
+    if (!stale()) setStatus("Engine call failed: " + e.message, "em");
+    releaseIfMine();
   }
 }
 
@@ -2386,6 +2441,7 @@ document.getElementById("newgame").onclick = () => {
 document.getElementById("undo").onclick = () => {
   // 终局后也允许Undo：撤销最后一手并把 gameOver 复位，否则棋盘锁死
   if (setupMode || thinking || analyzing || moveList.length === 0) return;
+  aiToken++;                                 // any search for the old position is now void
   const plies = turn === humanSide ? 2 : 1;
   for (let k = 0; k < plies && moveList.length; k++) {
     const kk = posKey(board, turn);          // 当前局面就是最后一手走完记录的那个
@@ -2539,7 +2595,7 @@ fetch("/health").then(r => r.json()).then(h => {
 }).catch(() => {});
 // PWA：注册 service worker（localhost 属 secure context，可离线缓存静态资源）
 if ("serviceWorker" in navigator)
-  navigator.serviceWorker.register("/sw.js?v=6").catch(() => {});
+  navigator.serviceWorker.register("/sw.js?v=7").catch(() => {});
 
 /* ================= Setup Position ================= */
 const PIECE_SYMBOLS = { K: "帅", A: "仕", B: "相", N: "马", R: "车", C: "炮", P: "兵" };

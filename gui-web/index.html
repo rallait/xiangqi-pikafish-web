@@ -914,6 +914,10 @@ let thinking = false;
 let analyzing = false;   // 「分析局面」也在跑引擎，停止按钮同样能中止
 let gameOver = false;
 let gameGen = 0;   // 局面代际：导入截图时自增，使在途的 AI 结果失效
+let aiToken = 0;   // AI 请求令牌：每次发起/中止都必须自增。旧请求只允许作废自己，
+                   // 绝不能调用 endThinking() 去解锁"当前请求"的 thinking，否则会出现
+                   // 旧结果落到已变局面上（表现为 AI 突然走了不该走的一方）
+let aiRejectStreak = 0;   // 连续被拒的 AI 着法数：熔断用，防无限重试
 let importedGame = false;   // 本局是手动摆谱导入的：禁用套路与职业开局库，一切按当前形势由引擎分析
 let baseFen = null;         // 摆谱导入时的基准局面：引擎从它重放 moves，而不是从 startpos
 let moveSnaps = [];         // moveSnaps[i] = 走完第 i 手后的局面；[0] 是开局局面（棋谱回看用）
@@ -1987,6 +1991,8 @@ function startProgress() {
 /* 中止 AI / 分析的当前搜索：先作废在途响应，再让引擎提前吐出 bestmove */
 function abortSearch() {
   gameGen++;
+  aiToken++;
+  aiRejectStreak = 0;
   thinking = false;
   analyzing = false;
   endThinking();
@@ -2029,6 +2035,7 @@ function uciOf(from, to) {
 
 function doHumanMove(from, to) {
   if (analyzing) return;   // 分析期间锁定落子，避免分析结果落到另一盘棋上
+  if (turn !== humanSide) return;                        // 不是你的回合，一律拒绝
   // 防线：非法着法（走错方/不合法）绝不发引擎——Pikafish 收到非法着会直接退出
   if (!board[from] || sideOf(board[from]) !== humanSide) return;
   if (!legalMovesFrom(board, from, humanSide).some(m => m.to === to)) return;
@@ -2097,13 +2104,34 @@ function checkGameEnd() {
   return false;
 }
 
+/* 着法归属校验：from 必须是 side 方的棋子，且该着法对这一方合法。
+   任何来源（引擎旧响应、候选着法、套路序列）落盘前都必须过这一关，
+   否则旧局面算出的着法会把对手的棋子挪走——表现为"AI 操控错了一方"。 */
+function isLegalMoveFor(from, to, side) {
+  if (!(from >= 0 && from < 90 && to >= 0 && to < 90)) return false;
+  const p = board[from];
+  if (!p || sideOf(p) !== side) return false;
+  return legalMovesFrom(board, from, side).some(m => m.to === to);
+}
+
 function applyAIMove(from, to, suffix) {
+  const aiSide = other(humanSide);
+  // 最后一道防线：不合法/不属于 AI 的着法一律不落盘，直接重算
+  if (turn !== aiSide || !isLegalMoveFor(from, to, aiSide)) {
+    if (++aiRejectStreak > 2) {
+      setStatus("引擎连续返回非法着法，已停止自动重试；请点「新局」或「悔棋」后继续", "em");
+      return false;
+    }
+    setStatus("检测到不属于 AI 的着法，已忽略并重新思考…", "em");
+    if (!gameOver && !thinking) setTimeout(() => { if (!gameOver && !thinking) aiMove(); }, 0);
+    return false;
+  }
+  aiRejectStreak = 0;
   const cn = moveToCN(board, from, to);
   const cap = !!board[to];
   const capP = board[to];
   board = applyMove(board, from, to);
   const gaveCheck = kingAttacked(board, humanSide);
-  const aiSide = other(humanSide);
   const gaveChase = !gaveCheck && isChasing(board, aiSide);
   moveList.push({ from, to, uci: uciOf(from, to), cn, byAI:true, side:aiSide,
                   gaveCheck, gaveChase, cap: capP });
@@ -2114,9 +2142,10 @@ function applyAIMove(from, to, suffix) {
   pendingAnim = { from, to, capP };
   render();
   playMoveSound(true, cap);
-  if (checkGameEnd()) return;
+  if (checkGameEnd()) return true;
   if (gaveCheck) flashBanner("将军！", "check");
   setStatus(`轮到你走棋`);
+  return true;
 }
 
 /* ---------- 候选着法：渲染 + 点击改走 ---------- */
@@ -2147,6 +2176,11 @@ function pickCandidate(uci) {
   if (uci === lastAI.played) return;
   const c = lastAI.cands.find(x => x.uci === uci);
   if (!c) return;
+  const from = idx(FILES.indexOf(uci[0]), +uci[1]);
+  const to = idx(FILES.indexOf(uci[2]), +uci[3]);
+  const aiSide = other(humanSide);
+  const beforeBoard = board.slice();         // 撤销 AI 那手前先留底，校验失败要还原
+  aiToken++;                                 // 作废任何在途的 AI 请求
   const kk = posKey(board, turn);            // 回滚三次重复计数（与悔棋同一套逻辑）
   if (posHistory[kk] > 0) posHistory[kk]--;
   const m = moveList.pop();
@@ -2155,16 +2189,25 @@ function pickCandidate(uci) {
   turn = other(turn);
   if (moveSnaps.length > 1) moveSnaps.pop();
   gameOver = false;
-  const from = idx(FILES.indexOf(uci[0]), +uci[1]);
-  const to = idx(FILES.indexOf(uci[2]), +uci[3]);
+  // 候选也必须属于 AI 且合法（防旧候选落在已变局面上，把对手棋子挪走）
+  if (!isLegalMoveFor(from, to, aiSide)) {
+    board = beforeBoard;                     // 整套还原：AI 原着法保持不动
+    moveList.push(m);
+    turn = other(turn);
+    posHistory[kk] = (posHistory[kk] || 0) + 1;
+    if (moveSnaps.length) moveSnaps.push(board.slice());
+    render();
+    setStatus("该候选着法已不适用当前局面，已忽略", "em");
+    return;
+  }
   const cnCand = pvToCn(uci, 1) || uci;      // 趁棋盘还是走前局面翻译中文
   // 长将防护（与 AI 自动走棋同一道检查）：这手若构成长将违规，AI 会当场判负，禁止改走
   if (wouldBeLongCheck(from, to)) {
-    const piece = board[m.from];             // 还原 AI 原着法
-    board[m.to] = piece;
-    board[m.from] = m.cap || null;
+    board = beforeBoard;                     // 整套还原：AI 原着法保持不动
+    moveList.push(m);
     turn = other(turn);
-    recordPosition();
+    posHistory[kk] = (posHistory[kk] || 0) + 1;
+    if (moveSnaps.length) moveSnaps.push(board.slice());
     render();
     setStatus(`「${cnCand}」会构成长将违规，已保持原着法`);
     return;
@@ -2182,6 +2225,12 @@ async function aiMove() {
   thinking = true;
   document.body.dataset.thinking = "1";
   const gen = gameGen;
+  const tok = ++aiToken;                    // 本次请求的令牌
+  const posSig = moveList.map(m => m.uci).join(" ");   // 发起搜索时的局面指纹
+  // 过期判定：局面代际变了，或有更新的请求接管了
+  const stale = () => gen !== gameGen || tok !== aiToken;
+  // 只有"最新请求"才有权收尾 thinking；过期请求收尾会把当前请求的锁误解开
+  const releaseIfMine = () => { if (tok === aiToken) endThinking(); };
   lastAI = null;
   document.getElementById("newgame").disabled = true;
   document.getElementById("stop").disabled = false;
@@ -2194,7 +2243,7 @@ async function aiMove() {
   if (sig) {
     setStatus(`AI 按「${sig.name}」走出招牌首着…`);
     await new Promise(r => setTimeout(r, 300));
-    if (gen !== gameGen) { endThinking(); return; }
+    if (stale()) { releaseIfMine(); return; }
     endThinking();
     setScore("", 0);
     document.getElementById("pvs").textContent = `开局套路：${sig.name} 的招牌首着`;
@@ -2249,7 +2298,7 @@ async function aiMove() {
       if (r.ok && r.best) { res = r; usedTheme = true; }
       else if (r.ok) setStatus(`「${th.name}」当前着法均不利，AI 自由发挥…`);
     }
-    if (gen !== gameGen) { endThinking(); return; }   // 停止/重开：不要再发后续请求
+    if (stale()) { releaseIfMine(); return; }   // 停止/重开：不要再发后续请求
     if (!res) {
       res = await fetch("/ai", {
         method: "POST",
@@ -2258,13 +2307,15 @@ async function aiMove() {
       }).then(r => r.json());
       if (!res.ok) throw new Error(res.error || "引擎错误");
     }
-    if (gen !== gameGen) { endThinking(); return; }
-    if (res.best === "(none)" || !res.best) {
+    if (stale()) { releaseIfMine(); return; }
+    if (res.best === "(none)") {
       gameOver = true;
       setStatus("对局结束：AI 无棋可走，你获胜");
       endThinking();
       return;
     }
+    // 空着法通常意味着搜索被中止，绝不能据此判"你获胜"，按失败重算
+    if (!res.best) throw new Error("引擎未返回着法（搜索可能已中止）");
     let from = idx(FILES.indexOf(res.best[0]), +res.best[1]);
     let to = idx(FILES.indexOf(res.best[2]), +res.best[3]);
     // 长将预防：若这步会构成长将违规（局面第3次重复且AI连续在将），排除它重新选
@@ -2277,7 +2328,7 @@ async function aiMove() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ moves, level, exclude: banned, fen: importedGame ? baseFen : null })
         }).then(r => r.json());
-        if (gen !== gameGen) { endThinking(); return; }
+        if (stale()) { releaseIfMine(); return; }
         if (!r2.ok || !r2.best || r2.best === "(none)") break;
         const f2 = idx(FILES.indexOf(r2.best[0]), +r2.best[1]);
         const t2 = idx(FILES.indexOf(r2.best[2]), +r2.best[3]);
@@ -2300,14 +2351,15 @@ async function aiMove() {
           ? `套路内最优：${th.name}（比较了 ${res.tried} 个合套路的着法）`
           : "主变: " + (pvToCn(res.pv, 6) || res.best);
     }
-    if (gen !== gameGen) { endThinking(); return; }
+    // 落盘前最后确认：请求期间局面没变、且没有更新的请求接管
+    if (stale() || posSig !== moveList.map(m => m.uci).join(" ")) { releaseIfMine(); return; }
     endThinking();
     const tag = res.book ? "开局库" : `评分 ${fmtScore(res.score)}`;
     applyAIMove(from, to, usedTheme ? `（套路：${th.name} · ${tag}）` : `（${tag}）`);
     lastAI = { ply: moveList.length, played: res.best, cands, book: !!res.book };
   } catch (e) {
-    if (gen === gameGen) setStatus("引擎调用失败：" + e.message, "em");
-    endThinking();
+    if (!stale()) setStatus("引擎调用失败：" + e.message, "em");
+    releaseIfMine();
   }
 }
 
@@ -2386,6 +2438,7 @@ document.getElementById("newgame").onclick = () => {
 document.getElementById("undo").onclick = () => {
   // 终局后也允许悔棋：撤销最后一手并把 gameOver 复位，否则棋盘锁死
   if (setupMode || thinking || analyzing || moveList.length === 0) return;
+  aiToken++;                                 // 局面对不上之前发起的搜索，一律作废
   const plies = turn === humanSide ? 2 : 1;
   for (let k = 0; k < plies && moveList.length; k++) {
     const kk = posKey(board, turn);          // 当前局面就是最后一手走完记录的那个
@@ -2539,7 +2592,7 @@ fetch("/health").then(r => r.json()).then(h => {
 }).catch(() => {});
 // PWA：注册 service worker（localhost 属 secure context，可离线缓存静态资源）
 if ("serviceWorker" in navigator)
-  navigator.serviceWorker.register("/sw.js?v=6").catch(() => {});
+  navigator.serviceWorker.register("/sw.js?v=7").catch(() => {});
 
 /* ================= 手动摆谱 ================= */
 const PIECE_SYMBOLS = { K: "帅", A: "仕", B: "相", N: "马", R: "车", C: "炮", P: "兵" };
