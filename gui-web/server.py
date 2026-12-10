@@ -8,6 +8,7 @@ import json
 import os
 import queue
 import re
+import socket
 import subprocess
 import sys
 import threading
@@ -910,9 +911,34 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"ok": False, "error": str(ex)}, 500)
 
 
+class SingleInstanceHTTPServer(ThreadingHTTPServer):
+    """独占绑定的 HTTP 服务：同一端口只允许一个实例。
+
+    Python 的 HTTPServer 默认 allow_reuse_address=True，Windows 下会让第二个
+    进程也能绑上同一端口（两个服务同时 listening），请求被随机分给其中一个：
+    /stop 可能打到没有搜索的实例上，表现为"点了停止却停不下来、越来越卡"。
+    """
+    allow_reuse_address = False
+
+    def server_bind(self):
+        if os.name == "nt":
+            # Windows 上用 SO_EXCLUSIVEADDRUSE 才能真正阻止他人复用该端口
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
 def main():
+    try:
+        srv = SingleInstanceHTTPServer((HOST, PORT), Handler)
+    except OSError:
+        print("象棋服务已经在运行：http://%s:%d/  （本窗口即将关闭）" % (HOST, PORT), flush=True)
+        try:
+            webbrowser.open("http://%s:%d/" % (HOST, PORT))
+        except Exception:
+            pass
+        time.sleep(2)
+        return
     get_engine()
-    srv = ThreadingHTTPServer((HOST, PORT), Handler)
     threading.Timer(1.0, lambda: webbrowser.open("http://%s:%d/" % (HOST, PORT))).start()
     print("中国象棋 AI 已启动: http://%s:%d/  (关闭此窗口即退出)" % (HOST, PORT))
     try:
