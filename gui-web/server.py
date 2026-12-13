@@ -97,7 +97,12 @@ def clamp_int(value, default, lo, hi):
 
 
 def uci_list(value, limit=64):
-    """只保留合法的 UCI 着法（a0a1 形式），去重并限长，其它一律丢弃。"""
+    """只保留合法的 UCI 着法（a0a1 形式）并限长，按原顺序保留，不去重。
+
+    着法序列是有序的：同一手（如 e1d1）可能在不同回合合法地再次出现
+    （棋子走了又回来、或别的棋子走出同样的起讫格）。若按着法字符串去重，
+    会丢弃后续的重复着，导致引擎重放出的局面比实际少一手——搜索结果对应
+    到上一手的局面，返回的着法在当前棋盘上非法，前端判定后熔断停棋。"""
     out = []
     if not isinstance(value, (list, tuple)):
         return out
@@ -105,7 +110,7 @@ def uci_list(value, limit=64):
         if not isinstance(m, str):
             continue
         m = m.strip()
-        if UCI_RE.match(m) and m not in out:
+        if UCI_RE.match(m):
             out.append(m)
         if len(out) >= limit:
             break
