@@ -295,6 +295,9 @@
   .comments .cmt-eval{margin-top:2px;font-size:11px;color:var(--small)}
   .comments .cmt-empty{color:var(--small);font-size:11.5px;line-height:1.7}
   #cmtToggle{margin:0}
+  #commentCard.off{border-style:dashed;opacity:.85}
+  #commentCard.off h3{color:var(--small);text-shadow:none}
+  #commentCard.off .comments{display:none}
   .score{font-size:17px;font-weight:700;color:var(--score);text-shadow:var(--score-glow);line-height:1.4}
   .evalbar{position:relative;height:14px;border-radius:7px;overflow:hidden;
            border:1px solid var(--card-border);background:var(--input-bg);margin-bottom:8px}
@@ -1254,6 +1257,7 @@ function moveToCN(b, from, to) {
 let commentaryOn = true;
 let comments = [];            // [{ply, byAI, side, cn, text, tags, eval, evalDelta}]
 let cmtLastEval = null;       // previous AI-perspective eval {ply, v}, for score change
+let cmtEvalHistory = [];      // [{ply, v}]: baseline independent of the switch/display; trimmed on undo
 
 const CVAL = { R: 9, C: 4.5, N: 4, B: 2, A: 2, P: 1, K: 1000 };
 const CNAME = { K: "king", A: "advisor", B: "elephant", N: "horse",
@@ -1502,7 +1506,17 @@ function addComment(e) {
 function clearComments() {
   comments = [];
   cmtLastEval = null;
+  cmtEvalHistory = [];
   renderComments();
+}
+
+/* Record the eval baseline: same ply replaces, and it is kept even when commentary is off */
+function cmtRecordEval(ply, v) {
+  if (v == null) return;
+  cmtEvalHistory = cmtEvalHistory.filter(h => h.ply < ply);
+  cmtEvalHistory.push({ ply, v });
+  if (cmtEvalHistory.length > 128) cmtEvalHistory.shift();
+  cmtLastEval = { ply, v };
 }
 
 /* Attach the AI search score (AI perspective) to the human move just played */
@@ -1510,14 +1524,16 @@ function noteEngineEval(scoreStr) {
   const v = cmtEval(scoreStr);
   if (v == null) return;
   const ply = moveList.length;
+  const prev = cmtLastEval;
   const c = comments[comments.length - 1];
   if (commentaryOn && c && !c.byAI && c.ply === ply) {
     c.eval = v;
-    if (cmtLastEval && cmtLastEval.v != null && cmtLastEval.ply < ply)
-      c.evalDelta = v - cmtLastEval.v;
+    // Mate uses ±99 only as a marker; never show a pawn delta for a mate score
+    c.evalDelta = (prev && prev.ply < ply && Math.abs(prev.v) < 99 && Math.abs(v) < 99)
+      ? v - prev.v : null;
     renderComments();
   }
-  cmtLastEval = { ply, v };
+  cmtRecordEval(ply, v);
 }
 
 function renderComments() {
@@ -1539,11 +1555,11 @@ function renderComments() {
     let ev = "";
     if (c.eval != null) {
       ev = `<div class="cmt-eval">Eval: ${cmtEvalPhrase(c.eval)}`;
-      if (c.evalDelta != null) {
+      if (c.evalDelta != null && Math.abs(c.eval) < 99) {
         const d = c.evalDelta;
-        if (d >= 0.15) ev += ` · AI gained ${d.toFixed(1)} pawns since the previous search`;
-        else if (d <= -0.15) ev += ` · you recovered ${(-d).toFixed(1)} pawns`;
-        else ev += ` · roughly unchanged`;
+        if (d >= 0.15) ev += ` · AI gained ${d.toFixed(1)} pawns since the last engine score`;
+        else if (d <= -0.15) ev += ` · you recovered ${(-d).toFixed(1)} pawns since the last engine score`;
+        else ev += ` · roughly unchanged since the last engine score`;
       }
       ev += `</div>`;
     }
@@ -2499,9 +2515,10 @@ function applyAIMove(from, to, suffix, info) {
   if (cmt) {
     addComment({ ply: moveList.length, byAI: true, side: aiSide, cn,
                  text: cmt.text, tags: cmt.tags, eval: cmt.eval });
-    // The value after this move is the engine's score for it — used by the next human move
-    if (cmt.eval != null) cmtLastEval = { ply: moveList.length, v: cmt.eval };
   }
+  // Baseline is independent of the coach switch; record it even when commentary is off
+  const infoEval = info ? cmtEval(info.score) : null;
+  if (infoEval != null) cmtRecordEval(moveList.length, infoEval);
   if (checkGameEnd()) return true;
   if (gaveCheck) flashBanner("Check!", "check");
   setStatus(`Your move`);
@@ -2821,10 +2838,11 @@ document.getElementById("undo").onclick = () => {
   selected = -1; legal = []; lastAI = null; reviewPly = null;
   evalHist = evalHist.filter(h => h.ply <= moveList.length);
   drawEvalTrend();
-  // Roll the coach back too, and rebase the score on the last surviving move
+  // Roll the coach back too, and trim the score baseline by ply (kept even while switched off)
   comments = comments.filter(c => c.ply <= moveList.length);
-  const lastCmt = comments.filter(c => c.eval != null).pop();
-  cmtLastEval = lastCmt ? { ply: lastCmt.ply, v: lastCmt.eval } : null;
+  cmtEvalHistory = cmtEvalHistory.filter(h => h.ply <= moveList.length);
+  const lastEval = cmtEvalHistory[cmtEvalHistory.length - 1];
+  cmtLastEval = lastEval ? { ply: lastEval.ply, v: lastEval.v } : null;
   renderComments();
   render();
   setStatus(turn === humanSide ? "Undone — your move" : "Undone — AI is thinking…");
@@ -3047,7 +3065,11 @@ function openSetup() {
   setupSide.value = (humanSide === BLK) ? "black" : "red";
   setupOrig = {
     board: board.slice(), turn, firstTurn, humanSide, flipped,
-    moveList: moveList.slice(), importedGame, baseFen, posHistory: Object.assign({}, posHistory)
+    moveList: moveList.slice(), importedGame, baseFen, posHistory: Object.assign({}, posHistory),
+    // Setup clear/standard/FEN actions wipe the coach; Cancel must restore it verbatim
+    comments: comments.map(c => ({ ...c, tags: (c.tags || []).slice() })),
+    cmtLastEval: cmtLastEval ? { ...cmtLastEval } : null,
+    cmtEvalHistory: cmtEvalHistory.map(h => ({ ...h }))
   };
   selected = -1; legal = []; render();
 }
@@ -3063,9 +3085,13 @@ function restoreSetupOrig() {
   importedGame = setupOrig.importedGame;
   baseFen = setupOrig.baseFen;
   posHistory = Object.assign({}, setupOrig.posHistory);
+  comments = (setupOrig.comments || []).map(c => ({ ...c, tags: (c.tags || []).slice() }));
+  cmtLastEval = setupOrig.cmtLastEval ? { ...setupOrig.cmtLastEval } : null;
+  cmtEvalHistory = (setupOrig.cmtEvalHistory || []).map(h => ({ ...h }));
   setupSide.value = (humanSide === BLK) ? "black" : "red";
   setupTurn.value = (turn === BLK) ? "black" : "red";
   selected = -1; legal = []; render();
+  renderComments();
 }
 
 /* Play as方：切换后立即翻转棋盘，便于按自己视角摆 */
