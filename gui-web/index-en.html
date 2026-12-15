@@ -294,6 +294,14 @@
   .comments .cmt-body{color:var(--moves-color)}
   .comments .cmt-eval{margin-top:2px;font-size:11px;color:var(--small)}
   .comments .cmt-empty{color:var(--small);font-size:11.5px;line-height:1.7}
+  /* AI preview: button, step picker and caption inside the coach card */
+  .pvbar{display:flex;align-items:center;gap:6px;margin:-2px 0 7px}
+  .pvbar .mini{margin-left:0}
+  .pvbar select{width:auto;padding:3px 7px;font-size:11px;border-radius:6px}
+  .pvline{font-size:11.5px;color:var(--moves-strong);line-height:1.55;
+    font-family:"Microsoft YaHei",sans-serif;background:var(--input-bg);
+    border:1px dashed var(--input-border);border-radius:7px;padding:4px 7px;margin:0 0 7px}
+  .pvline[hidden]{display:none}
   #cmtToggle{margin:0}
   #commentCard.off{border-style:dashed;opacity:.85}
   #commentCard.off h3{color:var(--small);text-shadow:none}
@@ -738,6 +746,14 @@
       <h3>AI Coach<span class="h3-note">why each move</span>
         <label class="sw" style="margin-left:auto;font-size:11.5px"><input type="checkbox" id="cmtToggle" checked> On</label>
       </h3>
+      <div class="pvbar">
+        <button id="previewBtn" class="mini" title="Replay the engine's main line for a few moves on the board without actually playing them">AI preview</button>
+        <select id="previewSteps" title="Preview depth (main line only)">
+          <option value="3">3 moves</option>
+          <option value="5">5 moves</option>
+        </select>
+      </div>
+      <div class="pvline" id="previewLine" hidden></div>
       <div class="comments" id="comments"><span class="cmt-empty">Make a move — the coach will explain both sides' intentions here.</span></div>
       <div class="tip" id="cmtOff" hidden>Commentary is off. Tick “On” to resume from the next move.</div>
     </div>
@@ -954,11 +970,28 @@ let baseFen = null;         // 摆谱导入时的基准局面：引擎从它重�
 let moveSnaps = [];         // moveSnaps[i] = 走完第 i 手后的局面；[0] 是开局局面（棋谱回看用）
 let reviewPly = null;       // null=实时局面；n=正在回看第 n 手之后的局面
 
-/* 回看时棋盘用快照，其余一切照常 */
+/* AI preview: overlays the main line on the board only. board / moveList /
+   posHistory are never touched, so cancelling needs only a UI snapshot. */
+let previewActive = false;  // 正在逐步演示主变
+let previewBusy = false;    // 正在向引擎请求一次主变分析
+let previewMoves = [];      // [{from,to,uci,cn,label,capP,side}]
+let previewBoards = [];     // previewBoards[k] = 演示完第 k 步的局面
+let previewTurns = [];      // 对应演示完第 k 步后的行棋方
+let previewIdx = 0;         // 已演示到第几步（1-based）
+let previewBoard = null;    // 当前演示用的临时棋盘
+let previewTurn = RED;
+let previewTimer = null;
+let previewToken = 0;       // 作废在途分析：每次开始/取消都自增
+let previewSnap = null;     // 演示前的界面快照
+const PREVIEW_STEP_MS = 720;
+
+/* 回看时棋盘用快照，其余一切照常；预演优先使用临时棋盘 */
 function viewBoard() {
+  if (previewActive && previewBoard) return previewBoard;
   return reviewPly === null ? board : (moveSnaps[reviewPly] || board);
 }
 function viewTurn() {
+  if (previewActive) return previewTurn;
   if (reviewPly === null) return turn;
   const m = moveList[reviewPly - 1];
   if (!m) return turn;
@@ -2473,10 +2506,16 @@ function drawBoardBase() {
 }
 
 function drawLastMove() {
-  if (!moveList.length) return;
-  const ply = reviewPly === null ? moveList.length : reviewPly;   // 回看时标出被回看的那一手
-  if (ply <= 0) return;
-  const m = moveList[ply - 1];
+  let m;
+  if (previewActive) {
+    if (previewIdx <= 0) return;
+    m = previewMoves[previewIdx - 1];       // 预演：高亮当前演示的这一步
+  } else {
+    if (!moveList.length) return;
+    const ply = reviewPly === null ? moveList.length : reviewPly;   // 回看时标出被回看的那一手
+    if (ply <= 0) return;
+    m = moveList[ply - 1];
+  }
   const g = el("g", { class:"mvfx" });
   const x1 = px(colOf(m.from)), y1 = py(rowOf(m.from));
   const x2 = px(colOf(m.to)), y2 = py(rowOf(m.to));
@@ -2504,7 +2543,7 @@ function drawLastMove() {
       fill:color, opacity:.92 }));
   }
   // 着法文字标签：单独成组，最后再叠到所有棋子之上，避免被棋子盖住
-  const label = m.cn;
+  const label = previewActive ? cmtT("预演·", "Preview · ") + m.label : m.cn;
   const bw = Math.max(46, label.length * 15 + 14), bh = 22;
   let bx = x2 - bw / 2, by = y2 + R + 6;
   if (by + bh > 616) by = y2 - R - 6 - bh;
@@ -2526,7 +2565,7 @@ function drawLastMove() {
 function drawPieces() {
   [...svg.querySelectorAll(".pc,.hint,.sel,.mvfx,.mvlabel,.chkpulse,.chkspin,.chksoft,.fxtra")].forEach(n => n.remove());
   drawLastMove();
-  const live = reviewPly === null;
+  const live = reviewPly === null && !previewActive;   // 预演/回看时隐藏可走点与将军脉冲
   const bd = viewBoard();
   for (let i = 0; i < 90; i++) {
     const p = bd[i];
@@ -2607,7 +2646,7 @@ function playSlideFx(a) {
   const dx = px(colOf(a.from)) - px(colOf(a.to));
   const dy = py(rowOf(a.from)) - py(rowOf(a.to));
   if (a.capP) shatterFx(a.to, a.capP);
-  const landRed = isRed(board[a.to]);
+  const landRed = isRed(viewBoard()[a.to]);
   if (FX_LEVEL !== "off") {
     const delay = FX_LEVEL === "low" ? 140 : 210;
     setTimeout(() => rippleFx(a.to, landRed), delay);
@@ -2969,6 +3008,7 @@ function stopThinking() {
 
 /* ================= 交互 ================= */
 svg.addEventListener("click", ev => {
+  if (previewActive || previewBusy) { previewCancel(); return; }   // 预演中：点棋盘先还原，不落子
   if (reviewPly !== null) { exitReview(); return; }   // Reviewing：点棋盘即Back to live
   if (setupMode || analyzing || !board.length || thinking || gameOver) return;
   if (turn !== humanSide) return;
@@ -2995,6 +3035,7 @@ function uciOf(from, to) {
 }
 
 function doHumanMove(from, to) {
+  if (previewActive || previewBusy) return;   // 预演期间禁止走子
   if (analyzing) return;   // 分析期间锁定落子，避免分析结果落到另一盘棋上
   if (turn !== humanSide) return;                        // not your turn — reject
   // 防线：非法着法（走错方/不合法）绝不发引擎——Pikafish 收到非法着会直接退出
@@ -3145,6 +3186,7 @@ function renderCandidates(cands, played, bookMode) {
 
 /* 点击候选 → 撤掉 AI 刚走的那手，改走所选候选（仅当 AI 一手是最新着时有效） */
 function pickCandidate(uci) {
+  if (previewActive || previewBusy) return;   // 预演期间禁止改走候选
   if (!lastAI || thinking || analyzing) return;
   if (moveList.length !== lastAI.ply || !moveList.length ||
       !moveList[moveList.length - 1].byAI) return;
@@ -3200,6 +3242,7 @@ function pickCandidate(uci) {
 }
 
 async function aiMove() {
+  if (previewActive || previewBusy) return;   // 预演期间绝不落子
   reviewPly = null;
   thinking = true;
   document.body.dataset.thinking = "1";
@@ -3347,6 +3390,7 @@ async function aiMove() {
 }
 
 async function analyzeNow() {
+  if (previewActive || previewBusy) previewCancel();   // 预演中分析：先还原再分析
   if (thinking || analyzing || setupMode || !board.length) return;
   reviewPly = null;
   analyzing = true;
@@ -3395,8 +3439,213 @@ async function analyzeNow() {
   }
 }
 
+/* ================= AI preview (main line only, never plays it) ================= */
+function previewMoveLabel(b, from, to, uci) {
+  return CMT_EN ? uci.slice(0, 2) + "→" + uci.slice(2) : moveToCN(b, from, to);
+}
+function previewSideName(side) {
+  return CMT_EN ? (side === RED ? "Red" : "Black") : (side === RED ? "红方" : "黑方");
+}
+
+/* 演示前的完整界面快照：局面、选择、状态栏、评分/主变面板、按钮与旁白 */
+function previewSnapshot() {
+  const g = id => document.getElementById(id);
+  const dis = {};
+  ["newgame", "undo", "analyze", "opensetup", "stop", "previewBtn", "previewSteps"]
+    .forEach(id => { const e = g(id); if (e) dis[id] = e.disabled; });
+  return {
+    board: board.slice(), turn, selected, legal: legal.slice(), gameOver,
+    lastAI, reviewPly,
+    status: g("status").innerHTML,
+    lastHint: g("lasthint").textContent,
+    score: g("score").textContent, scoreColor: g("score").style.color,
+    fill: g("evalfill").style.width,
+    evalnote: g("evalnote").textContent,
+    meta: g("meta").textContent,
+    pvs: g("pvs").innerHTML,
+    disabled: dis,
+    btnText: g("previewBtn").textContent,
+    lineHidden: g("previewLine").hidden,
+    lineText: g("previewLine").textContent
+  };
+}
+
+function previewRestore(snap) {
+  if (!snap) return;
+  board = snap.board.slice();
+  turn = snap.turn;
+  selected = snap.selected;
+  legal = snap.legal.slice();
+  gameOver = snap.gameOver;
+  lastAI = snap.lastAI;
+  reviewPly = snap.reviewPly;
+  pendingAnim = null;
+  const g = id => document.getElementById(id);
+  g("status").innerHTML = snap.status;
+  g("lasthint").textContent = snap.lastHint;
+  g("score").textContent = snap.score;
+  g("score").style.color = snap.scoreColor;
+  g("evalfill").style.width = snap.fill;
+  g("evalnote").textContent = snap.evalnote;
+  g("meta").textContent = snap.meta;
+  // 主变面板正常演示期间不会变；只有确实被改写时才重建，避免丢掉候选着法的点击绑定
+  if (g("pvs").innerHTML !== snap.pvs) {
+    g("pvs").innerHTML = snap.pvs;
+    if (lastAI && lastAI.cands) {
+      g("pvs").querySelectorAll(".cand").forEach(el => {
+        el.onclick = () => pickCandidate(el.dataset.uci);
+      });
+    }
+  }
+  for (const id in snap.disabled) { const e = g(id); if (e) e.disabled = snap.disabled[id]; }
+  g("previewBtn").textContent = snap.btnText;
+  g("previewLine").hidden = snap.lineHidden;
+  g("previewLine").textContent = snap.lineText;
+  render();
+}
+
+function previewSetBusy(on) {
+  const g = id => document.getElementById(id);
+  ["newgame", "undo", "analyze", "opensetup", "stop", "previewSteps"]
+    .forEach(id => { const e = g(id); if (e) e.disabled = on; });
+  g("previewBtn").textContent = on ? cmtT("取消预演", "Cancel preview")
+                                   : cmtT("AI 预演", "AI preview");
+}
+
+/* 取消/结束预演：清定时器、作废在途分析，并把界面逐字段还原 */
+function previewCancel(msg) {
+  previewToken++;
+  const wasBusy = previewBusy;
+  if (previewTimer) { clearTimeout(previewTimer); previewTimer = null; }
+  previewActive = false;
+  previewBusy = false;
+  previewMoves = []; previewBoards = []; previewTurns = [];
+  previewIdx = 0; previewBoard = null; previewTurn = RED;
+  if (wasBusy) {
+    fetch("/stop", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })
+      .catch(() => {});
+  }
+  const snap = previewSnap;
+  previewSnap = null;
+  if (snap) previewRestore(snap);
+  if (msg) setStatus(msg);
+}
+
+function previewPlay() {
+  if (!previewActive) return;
+  previewIdx++;
+  const st = previewMoves[previewIdx - 1];
+  previewBoard = previewBoards[previewIdx];
+  previewTurn = previewTurns[previewIdx];
+  pendingAnim = { from: st.from, to: st.to, capP: st.capP };   // 复用落子滑行动画
+  render();
+  playMoveSound(true, !!st.capP);
+  const capNote = st.capP
+    ? cmtT(`，吃${cmtName(st.capP)}`, `, capturing the ${cmtName(st.capP)}`)
+    : "";
+  document.getElementById("previewLine").textContent =
+    cmtT(`AI 预想：第 ${previewIdx} 步 ${previewSideName(st.side)} ${st.label}${capNote}`,
+         `AI expects: move ${previewIdx}, ${previewSideName(st.side)} ${st.label}${capNote}`);
+  const last = previewIdx >= previewMoves.length;
+  setStatus(cmtT(`AI 预演：第 ${previewIdx}/${previewMoves.length} 步${last ? " · 演示结束，正在还原…" : ""}`,
+                 `AI preview: move ${previewIdx}/${previewMoves.length}${last ? " · finished, restoring…" : ""}`));
+  if (last) {
+    previewTimer = setTimeout(() => {
+      previewCancel(cmtT("预演结束，已恢复到演示前的局面",
+                         "Preview finished; the previous position was restored."));
+    }, 1000);
+  } else {
+    previewTimer = setTimeout(previewPlay, PREVIEW_STEP_MS);
+  }
+}
+
+async function startPreview() {
+  if (previewBusy) { previewCancel(cmtT("已取消预演", "Preview cancelled.")); return; }
+  if (previewActive) {
+    previewCancel(cmtT("预演已取消，已恢复到演示前的局面",
+                       "Preview cancelled; the previous position was restored."));
+    return;
+  }
+  if (setupMode || thinking || analyzing || !board.length || gameOver) {
+    setStatus(cmtT("现在无法预演：请等对局稳定且未结束时再试",
+                   "Preview is unavailable right now; wait until the game is idle and still in play."), "em");
+    return;
+  }
+  if (reviewPly !== null) exitReview();
+  const want = +document.getElementById("previewSteps").value;
+  const tok = ++previewToken;
+  previewSnap = previewSnapshot();
+  previewBusy = true;
+  previewSetBusy(true);
+  const line = document.getElementById("previewLine");
+  line.hidden = false;
+  line.textContent = cmtT(`AI 预演：正在分析当前局面，选取 ${want} 步主变…`,
+                           `AI preview: analysing the position for a ${want}-move line…`);
+  setStatus(cmtT("AI 预演：引擎分析中…", "AI preview: engine is analysing…"));
+  try {
+    const res = await fetch("/analyze", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ moves: moveList.map(m => m.uci), movetime: 1600,
+                             level: +document.getElementById("level").value,
+                             fen: importedGame ? baseFen : null })
+    }).then(r => r.json());
+    if (tok !== previewToken) return;
+    if (!res.ok) throw new Error(res.error || cmtT("引擎没有返回结果", "the engine returned no result"));
+    const pv = (res.lines && res.lines[0] && res.lines[0].pv) || res.pv || "";
+    const toks = pv.split(/\s+/).filter(t => /^[a-i][0-9][a-i][0-9]$/.test(t));
+    if (toks.length < want) {
+      throw new Error(cmtT(`主变只给出 ${toks.length} 步，不足 ${want} 步`,
+                           `the main line has only ${toks.length} move(s), fewer than ${want}`));
+    }
+    const steps = [], boards = [board.slice()], turns = [turn];
+    let b = board.slice(), side = turn;
+    for (let k = 0; k < want; k++) {
+      const u = toks[k];
+      const from = idx(FILES.indexOf(u[0]), +u[1]);
+      const to = idx(FILES.indexOf(u[2]), +u[3]);
+      const p = b[from];
+      if (!p || sideOf(p) !== side || !legalMovesFrom(b, from, side).some(m => m.to === to)) {
+        throw new Error(cmtT("主变与当前规则不一致，无法演示",
+                             "the main line is inconsistent with the rules"));
+      }
+      const capP = b[to] || null;
+      steps.push({ from, to, uci: u, cn: moveToCN(b, from, to),
+                   label: previewMoveLabel(b, from, to, u), capP, side, byAI: true });
+      b = applyMove(b, from, to);
+      side = other(side);
+      boards.push(b.slice()); turns.push(side);
+    }
+    if (tok !== previewToken) return;
+    previewMoves = steps;
+    previewBoards = boards;
+    previewTurns = turns;
+    previewIdx = 0;
+    previewBoard = board.slice();
+    previewTurn = turn;
+    previewActive = true;
+    previewBusy = false;
+    previewSetBusy(false);
+    document.getElementById("previewBtn").textContent = cmtT("取消预演", "Cancel preview");
+    document.getElementById("previewSteps").disabled = true;
+    setStatus(cmtT("AI 预演中…（点「取消预演」可随时还原）",
+                   "AI preview running… (click Cancel preview to restore)"));
+    previewPlay();
+  } catch (e) {
+    if (tok !== previewToken) return;
+    previewBusy = false;
+    previewActive = false;
+    const snap = previewSnap;
+    previewSnap = null;
+    if (snap) previewRestore(snap);
+    setStatus(cmtT(`AI 预演失败：${e.message}；已保持演示前的局面`,
+                   `AI preview failed: ${e.message}. The previous position was left unchanged.`), "em");
+  }
+}
+
 /* ================= 按钮 ================= */
 document.getElementById("newgame").onclick = () => {
+  if (previewActive || previewBusy) previewCancel();   // 预演中开新局：先完整还原再开局
   abortSearch();                               // 作废在途请求并让引擎停止搜索
   if (setupMode) closeSetup(true);             // 摆谱模式直接退出，不恢复旧局面
   importedGame = false;
@@ -3419,6 +3668,7 @@ document.getElementById("newgame").onclick = () => {
 };
 
 document.getElementById("undo").onclick = () => {
+  if (previewActive || previewBusy) previewCancel();   // 预演中悔棋：先还原再按正常悔棋处理
   // 终局后也允许Undo：撤销最后一手并把 gameOver 复位，否则棋盘锁死
   if (setupMode || thinking || analyzing || moveList.length === 0) return;
   aiToken++;                                 // any search for the old position is now void
@@ -3449,6 +3699,10 @@ document.getElementById("undo").onclick = () => {
 
 document.getElementById("analyze").onclick = analyzeNow;
 document.getElementById("stop").onclick = stopThinking;
+document.getElementById("previewBtn").onclick = startPreview;
+document.getElementById("previewSteps").onchange = () => {
+  if (previewActive || previewBusy) previewCancel();   // 演示中改步数：先还原，下次点击按新步数预演
+};
 
 /* ---------- 棋谱导出 ---------- */
 function exportMoves() {
@@ -3472,6 +3726,7 @@ document.getElementById("exportMoves").onclick = exportMoves;
 
 /* 棋谱点击回看 */
 document.getElementById("moves").onclick = e => {
+  if (previewActive || previewBusy) { previewCancel(); return; }   // 预演中回看：先还原
   const mv = e.target.closest(".mv");
   if (!mv) return;
   const ply = +mv.dataset.ply;
@@ -3482,6 +3737,7 @@ document.getElementById("moves").onclick = e => {
 document.getElementById("reviewExit").onclick = exitReview;
 document.addEventListener("keydown", e => {
   if (e.key !== "Escape") return;
+  if (previewActive || previewBusy) { previewCancel(); return; }
   if (reviewPly !== null) { exitReview(); return; }
   if (setupMode) closeSetup();
 });
@@ -3747,7 +4003,10 @@ function enterSetupMode() {
   setStatus("Setup mode: pick a piece tool, click a square; right-click empty = add; right-click a piece = delete; drag = move. Then click Start game.");
 }
 
-document.getElementById("opensetup").onclick = () => { if (setupMode) return; openSetup(); enterSetupMode(); };
+document.getElementById("opensetup").onclick = () => {
+  if (previewActive || previewBusy) previewCancel();   // 预演中摆谱：先还原再取快照
+  if (setupMode) return; openSetup(); enterSetupMode();
+};
 setupClose.onclick = () => closeSetup();
 setupCancel.onclick = () => closeSetup();
 
