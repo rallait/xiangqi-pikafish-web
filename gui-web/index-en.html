@@ -275,6 +275,26 @@
   .moves::-webkit-scrollbar-track{background:transparent}
   .moves::-webkit-scrollbar-thumb{background:var(--moves-thumb);border-radius:4px}
   .moves b{color:var(--moves-strong);font-family:"Microsoft YaHei",sans-serif;text-shadow:var(--moves-strong-glow)}
+  /* AI coach: shares the move-list palette; colored rail marks AI vs you */
+  .comments{height:150px;overflow-y:auto;font-size:12px;line-height:1.65;color:var(--moves-color);
+    background:var(--moves-bg);border:1px solid var(--moves-border);border-radius:8px;padding:7px;
+    font-family:"Microsoft YaHei",sans-serif;transition:height .2s}
+  .comments::-webkit-scrollbar{width:8px}
+  .comments::-webkit-scrollbar-track{background:transparent}
+  .comments::-webkit-scrollbar-thumb{background:var(--moves-thumb);border-radius:4px}
+  .comments .cmt{padding:5px 7px;margin-bottom:5px;border-radius:7px;background:var(--input-bg);
+    border-left:3px solid var(--accent)}
+  .comments .cmt.you{border-left-color:var(--eval-dis,#9aa7b8)}
+  .comments .cmt.cur{box-shadow:0 0 0 1px var(--accent)}
+  .comments .cmt-head{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap;margin-bottom:2px}
+  .comments .cmt-no{font-weight:600;font-size:11.5px;color:var(--moves-strong)}
+  .comments .cmt-mv{font-family:"KaiTi","STKaiti","Microsoft YaHei",serif;font-size:13.5px;color:var(--text)}
+  .comments .cmt-tag{font-size:10px;line-height:15px;padding:0 5px;border-radius:8px;
+    border:1px solid var(--input-border);color:var(--small);white-space:nowrap}
+  .comments .cmt-body{color:var(--moves-color)}
+  .comments .cmt-eval{margin-top:2px;font-size:11px;color:var(--small)}
+  .comments .cmt-empty{color:var(--small);font-size:11.5px;line-height:1.7}
+  #cmtToggle{margin:0}
   .score{font-size:17px;font-weight:700;color:var(--score);text-shadow:var(--score-glow);line-height:1.4}
   .evalbar{position:relative;height:14px;border-radius:7px;overflow:hidden;
            border:1px solid var(--card-border);background:var(--input-bg);margin-bottom:8px}
@@ -711,6 +731,14 @@
       <div class="pvs" id="pvs">No analysis yet</div>
     </div>
 
+    <div class="card" id="commentCard">
+      <h3>AI Coach<span class="h3-note">why each move</span>
+        <label class="sw" style="margin-left:auto;font-size:11.5px"><input type="checkbox" id="cmtToggle" checked> On</label>
+      </h3>
+      <div class="comments" id="comments"><span class="cmt-empty">Make a move — the coach will explain both sides' intentions here.</span></div>
+      <div class="tip" id="cmtOff" hidden>Commentary is off. Tick “On” to resume from the next move.</div>
+    </div>
+
     <div class="card">
       <h3>Moves<span class="h3-note">click any move to review</span><button id="exportMoves" class="mini" title="Export current game record as text">Export</button></h3>
       <div class="review" id="reviewBar" hidden>
@@ -978,6 +1006,7 @@ function resetBoard() {
   posHistory = {};
   posHistory[posKey(board, turn)] = 1;
   moveSnaps = [board.slice()]; reviewPly = null;
+  clearComments();
 }
 
 /* ================= 重复局面 / 长打禁着 ================= */
@@ -1216,6 +1245,324 @@ function moveToCN(b, from, to) {
       : numStr(fileNum(c2, side), side);
   } else body = "平", tail = numStr(fileNum(c2, side), side);
   return head + body + tail;
+}
+
+/* ================= AI coach (local only, no extra engine calls) =================
+   Commentary consumes the score / pv / MultiPV candidates already returned by the
+   running search, plus the before/after board and legal-move checks. It never
+   starts another search and never goes online; when switched off it does nothing. */
+let commentaryOn = true;
+let comments = [];            // [{ply, byAI, side, cn, text, tags, eval, evalDelta}]
+let cmtLastEval = null;       // previous AI-perspective eval {ply, v}, for score change
+
+const CVAL = { R: 9, C: 4.5, N: 4, B: 2, A: 2, P: 1, K: 1000 };
+const CNAME = { K: "king", A: "advisor", B: "elephant", N: "horse",
+                R: "rook", C: "cannon", P: "pawn" };
+
+function cmtName(p) {
+  if (!p) return "";
+  return CNAME[p.toUpperCase()] || p;
+}
+
+function cmtVal(p, i) {
+  if (!p) return 0;
+  const t = p.toUpperCase();
+  if (t === "P") {
+    const red = isRed(p);
+    return (red ? rowOf(i) >= 5 : rowOf(i) <= 4) ? 2 : 1;   // crossed pawn ≈ 2
+  }
+  return CVAL[t] || 0;
+}
+
+/* engine score string (AI perspective) -> pawns; mate uses ±99 */
+function cmtEval(sc) {
+  const [k, v] = (sc || "").split(" ");
+  if (k === "cp") return +v / 100;
+  if (k === "mate") return +v > 0 ? 99 : -99;
+  return null;
+}
+
+function cmtEvalPhrase(v) {
+  if (v == null) return "";
+  if (v >= 99) return "AI has found a forced mate";
+  if (v <= -99) return "you have found a forced mate";
+  if (Math.abs(v) < 0.15) return "the position is balanced";
+  return v > 0 ? `AI leads by ${v.toFixed(1)} pawns` : `you lead by ${(-v).toFixed(1)} pawns`;
+}
+
+/* PV translation on a given board: the coach must translate the pre-move position,
+   not the global board used by pvToCn. */
+function cmtPvToCn(b, pvStr, maxN) {
+  const toks = (pvStr || "").split(/\s+/).filter(t => t.length === 4).slice(0, maxN || 5);
+  const bb = b.slice();
+  const out = [];
+  for (const t of toks) {
+    const from = idx(FILES.indexOf(t[0]), +t[1]);
+    const to = idx(FILES.indexOf(t[2]), +t[3]);
+    if (from < 0 || to < 0 || !bb[from]) break;
+    out.push(moveToCN(bb, from, to));
+    const nb = applyMove(bb, from, to);
+    for (let i = 0; i < 90; i++) bb[i] = nb[i];
+  }
+  return out.join("  ");
+}
+
+function cmtUciCn(b, uci) {
+  if (!uci || uci.length < 4) return uci || "";
+  const from = idx(FILES.indexOf(uci[0]), +uci[1]);
+  const to = idx(FILES.indexOf(uci[2]), +uci[3]);
+  if (from < 0 || to < 0 || !b[from]) return uci;
+  return moveToCN(b, from, to);
+}
+
+/* enemy pieces (king excluded) that `side` can capture, highest value first */
+function cmtThreats(b, side) {
+  const enemy = other(side);
+  const out = [], seen = {};
+  for (const m of pseudoMoves(b, side)) {
+    const q = b[m.to];
+    if (!q || sideOf(q) !== enemy || q.toUpperCase() === "K" || seen[m.to]) continue;
+    seen[m.to] = 1;
+    out.push({ idx: m.to, p: q, from: m.from, attacker: b[m.from] });
+  }
+  out.sort((a, b2) => cmtVal(b2.p, b2.idx) - cmtVal(a.p, a.idx));
+  return out;
+}
+
+function cmtQuiet(p) {
+  const t = p.toUpperCase();
+  if (t === "R") return "Opens the rook road and keeps pressure on the key files";
+  if (t === "C") return "Repositions the cannon and keeps the attack alive";
+  if (t === "N") return "Repositions the horse for a better outpost";
+  if (t === "P") return "Pushes the pawn to squeeze the opponent's space";
+  if (t === "A" || t === "B") return "Steadies the palace and keeps the formation solid";
+  if (t === "K") return "Adjusts the king to avoid potential threats";
+  return "Adjusts the formation and waits for a better moment";
+}
+
+/* Build one move's commentary. ctx may carry score / pv / candidates / book /
+   themeName / forced / pickedByUser. */
+function describeMove(b0, from, to, side, ctx) {
+  ctx = ctx || {};
+  const p = b0[from], capP = b0[to];
+  if (!p) return { text: "", tags: [], eval: null };
+  const t = p.toUpperCase();
+  const b1 = applyMove(b0, from, to);
+  const enemy = other(side);
+  const isCheck = kingAttacked(b1, enemy);
+  const wasCheck = kingAttacked(b0, side);
+  const mate = isCheck && allLegalMoves(b1, enemy).length === 0;
+  const lead = [], parts = [], tags = [];
+  const evalV = cmtEval(ctx.score);
+
+  if (ctx.pickedByUser) lead.push("You switched to this candidate");
+  if (ctx.book) lead.push("A frequent move from the professional opening book");
+  if (ctx.forced) lead.push(`This is the signature first move of the “${ctx.themeName || "selected"}” system`);
+  else if (ctx.themeName) lead.push(`Chosen inside the “${ctx.themeName}” system`);
+
+  if (mate) {
+    parts.push("Check and mate — the opponent has no legal reply");
+    tags.push("Mate");
+  } else if (isCheck) {
+    parts.push("Check, forcing a reply and taking the initiative");
+    tags.push("Check");
+  }
+  if (wasCheck && !mate) { parts.unshift("First step out of check"); tags.unshift("Defense"); }
+
+  if (capP) {
+    const cv = cmtVal(capP, to), pv = cmtVal(p, from);
+    const exposed = cmtThreats(b1, enemy).some(x => x.idx === to);
+    if (!exposed) {
+      if (cv >= 3) {
+        parts.push(`Captures the ${cmtName(capP)} for a clear gain of about ${cv.toFixed(1)} pawns`);
+        tags.push("Capture");
+      } else {
+        parts.push(`Picks off a loose ${cmtName(capP)} for a small but real gain`);
+        tags.push("Capture");
+      }
+    } else {
+      const diff = cv - pv;
+      if (diff >= 2) {
+        parts.push(`Captures the ${cmtName(capP)}; the opponent can recapture the ${cmtName(p)}, but the trade still wins about ${diff.toFixed(1)} pawns`);
+        tags.push("Capture");
+      } else if (diff <= -2) {
+        parts.push(`Gives the ${cmtName(p)} for the ${cmtName(capP)} — slightly material-down, but it buys space and time`);
+        tags.push("Trade");
+      } else {
+        parts.push(`Trades off the ${cmtName(capP)}, keeping material level and simplifying the position`);
+        tags.push("Trade");
+      }
+    }
+  }
+
+  // Defense: a heavy piece was attacked before the move and is safe afterwards
+  if (!wasCheck) {
+    const beforeThreats = cmtThreats(b0, enemy);
+    const afterSet = new Set(cmtThreats(b1, enemy).map(x => x.idx));
+    let rescued = null;
+    for (const x of beforeThreats) {
+      if (cmtVal(x.p, x.idx) < 4) continue;
+      if (x.idx === from) {
+        if (!afterSet.has(to)) { rescued = x; break; }          // the attacked piece runs away
+      } else if (b1[x.idx] === x.p && !afterSet.has(x.idx)) {
+        rescued = x; break;                                     // another piece covers it
+      }
+    }
+    if (rescued) {
+      parts.push(`Saves the attacked ${cmtName(rescued.p)} from the ${cmtName(rescued.attacker)}, avoiding material loss`);
+      tags.push("Defense");
+    }
+  }
+
+  // Attack: pieces this move now eyes
+  const atk = cmtThreats(b1, side).filter(x => x.idx !== to && cmtVal(x.p, x.idx) >= 2);
+  if (atk.length) {
+    const top = atk[0];
+    const gain = cmtVal(top.p, top.idx) - cmtVal(top.attacker, top.from);
+    if (gain >= 2) {
+      parts.push(`Hits back by attacking the ${cmtName(top.p)}, creating a material-winning threat`);
+      tags.push("Threat");
+    } else if (cmtVal(top.p, top.idx) >= 4) {
+      parts.push(`Keeps pressing the ${cmtName(top.p)}`);
+      tags.push("Threat");
+    }
+    if (atk.length > 1 && cmtVal(atk[1].p, atk[1].idx) >= 4)
+      parts.push(`It also threatens the ${cmtName(atk[1].p)}`);
+  }
+
+  // Position: open file, river crossing, central file, opening development
+  const tc = colOf(to), tr = rowOf(to), fr = rowOf(from);
+  const crossed = side === RED ? tr >= 5 : tr <= 4;
+  const wasCrossed = side === RED ? fr >= 5 : fr <= 4;
+  if (t === "R") {
+    let open = true;
+    for (let r = 0; r < 10; r++) {
+      const q = b1[idx(tc, r)];
+      if (q && q.toUpperCase() === "P") { open = false; break; }
+    }
+    if (open) { parts.push("Occupies an open file and gives the rook a clear road"); tags.push("Key file"); }
+  }
+  if (!capP && crossed && !wasCrossed && ["R", "C", "N", "P"].includes(t)) {
+    parts.push("Crosses the river to gain space");
+    tags.push("Cross river");
+  }
+  if (tc === 4 && colOf(from) !== 4 && ["R", "C", "N"].includes(t)) {
+    parts.push("Seizes the central file and limits the opponent's activity");
+    tags.push("Key file");
+  }
+  if (moveList.length < BOOK_PLIES && !importedGame && ["R", "C", "N"].includes(t) &&
+      (side === RED ? fr <= 2 : fr >= 7)) {
+    parts.push("Develops a piece and fights for the initiative");
+    tags.push("Opening");
+  }
+
+  // MultiPV comparison: order and score gap
+  const movedUci = uciOf(from, to);
+  if (ctx.candidates && ctx.candidates.length > 1) {
+    const rank = ctx.candidates.findIndex(c => c.uci === movedUci);
+    if (rank > 0) {
+      const firstCn = cmtUciCn(b0, ctx.candidates[0].uci);
+      if (ctx.book) parts.push(`Ranks #${rank + 1} by professional-game frequency (most popular: ${firstCn})`);
+      else parts.push(`Ranks #${rank + 1} in the engine MultiPV list (top choice: ${firstCn}); this is the strategy trade-off`);
+    } else if (rank === 0 && !ctx.book) {
+      const s1 = ctx.candidates[0].score || "", s2 = ctx.candidates[1].score || "";
+      const v1 = cmtEval(s1), v2 = cmtEval(s2);
+      if (s1.indexOf("mate ") === 0 && s2.indexOf("mate ") !== 0)
+        parts.push("The top choice already forces mate; the alternatives are clearly worse");
+      else if (v1 != null && v2 != null && v1 < 99 && v2 > -99 && v1 - v2 >= 0.25)
+        parts.push(`About ${(v1 - v2).toFixed(1)} pawns better than the runner-up`);
+    }
+  }
+
+  // Prefer the MultiPV line that contains this move, so theme picks get an accurate plan
+  const chosenCand = ctx.candidates ? ctx.candidates.find(c => c.uci === movedUci) : null;
+  const planPv = (chosenCand && chosenCand.pv) || ctx.pv;
+  if (planPv && (planPv.match(/\b[a-i]\d[a-i]\d\b/g) || []).length >= 2) {
+    const plan = cmtPvToCn(b0, planPv, 5);
+    if (plan) parts.push(`Engine line: ${plan}`);
+  }
+
+  const all = lead.concat(parts);
+  if (!all.length) all.push(cmtQuiet(p));
+  return {
+    text: all.join("; ") + ".",
+    tags: [...new Set(tags)].slice(0, 3),
+    eval: evalV
+  };
+}
+
+function addComment(e) {
+  if (!commentaryOn) return;
+  comments = comments.filter(c => c.ply < e.ply);
+  comments.push(e);
+  if (comments.length > 80) comments = comments.slice(-80);
+  renderComments();
+}
+
+function clearComments() {
+  comments = [];
+  cmtLastEval = null;
+  renderComments();
+}
+
+/* Attach the AI search score (AI perspective) to the human move just played */
+function noteEngineEval(scoreStr) {
+  const v = cmtEval(scoreStr);
+  if (v == null) return;
+  const ply = moveList.length;
+  const c = comments[comments.length - 1];
+  if (commentaryOn && c && !c.byAI && c.ply === ply) {
+    c.eval = v;
+    if (cmtLastEval && cmtLastEval.v != null && cmtLastEval.ply < ply)
+      c.evalDelta = v - cmtLastEval.v;
+    renderComments();
+  }
+  cmtLastEval = { ply, v };
+}
+
+function renderComments() {
+  const box = document.getElementById("comments");
+  if (!box) return;
+  const card = document.getElementById("commentCard");
+  const off = document.getElementById("cmtOff");
+  if (card) card.classList.toggle("off", !commentaryOn);
+  if (off) off.hidden = commentaryOn;
+  box.hidden = !commentaryOn;
+  if (!commentaryOn) return;
+  if (!comments.length) {
+    box.innerHTML = `<span class="cmt-empty">Make a move — the coach will explain both sides' intentions here.</span>`;
+    return;
+  }
+  const curPly = reviewPly === null ? moveList.length : reviewPly;
+  box.innerHTML = comments.slice(-40).map(c => {
+    const tags = (c.tags || []).map(t => `<span class="cmt-tag">${t}</span>`).join("");
+    let ev = "";
+    if (c.eval != null) {
+      ev = `<div class="cmt-eval">Eval: ${cmtEvalPhrase(c.eval)}`;
+      if (c.evalDelta != null) {
+        const d = c.evalDelta;
+        if (d >= 0.15) ev += ` · AI gained ${d.toFixed(1)} pawns since the previous search`;
+        else if (d <= -0.15) ev += ` · you recovered ${(-d).toFixed(1)} pawns`;
+        else ev += ` · roughly unchanged`;
+      }
+      ev += `</div>`;
+    }
+    return `<div class="cmt${c.byAI ? "" : " you"}${c.ply === curPly ? " cur" : ""}" data-ply="${c.ply}">` +
+      `<div class="cmt-head"><span class="cmt-no">Move ${c.ply} · ${c.byAI ? "AI" : "You"}</span>` +
+      `<span class="cmt-mv">${c.cn}</span>${tags}</div>` +
+      `<div class="cmt-body">${c.text}</div>${ev}</div>`;
+  }).join("");
+  box.scrollTop = box.scrollHeight;
+}
+
+/* Review/move only toggles the highlight; the list is not rebuilt */
+function markCurrentComment() {
+  const box = document.getElementById("comments");
+  if (!box) return;
+  const curPly = reviewPly === null ? moveList.length : reviewPly;
+  box.querySelectorAll(".cmt").forEach(el => {
+    el.classList.toggle("cur", +el.dataset.ply === curPly);
+  });
 }
 
 /* ================= 绘制 ================= */
@@ -1779,7 +2126,7 @@ function updateCaptured() {
   h.innerHTML = fmt(byHuman) || "<span class='lbl'>—</span>";
 }
 
-function render() { drawPieces(); renderMoves(); updateCaptured(); }
+function render() { drawPieces(); renderMoves(); updateCaptured(); markCurrentComment(); }
 
 function renderMoves() {
   const box = document.getElementById("moves");
@@ -2042,6 +2389,7 @@ function doHumanMove(from, to) {
   const cn = moveToCN(board, from, to);
   const cap = !!board[to];
   const capP = board[to];
+  const cmt = commentaryOn ? describeMove(board, from, to, humanSide, {}) : null;
   board = applyMove(board, from, to);
   const gaveCheck = kingAttacked(board, other(humanSide));
   const gaveChase = !gaveCheck && isChasing(board, humanSide);
@@ -2055,6 +2403,8 @@ function doHumanMove(from, to) {
   render();
   playMoveSound(false, cap);
   document.getElementById("lasthint").textContent = `Last move: you ${cn}`;
+  if (cmt) addComment({ ply: moveList.length, byAI: false, side: humanSide, cn,
+                        text: cmt.text, tags: cmt.tags, eval: null });
   if (checkGameEnd()) return;
   if (gaveCheck) flashBanner("Check!", "check");
   setStatus(`AI is thinking…`);
@@ -2115,7 +2465,7 @@ function isLegalMoveFor(from, to, side) {
   return legalMovesFrom(board, from, side).some(m => m.to === to);
 }
 
-function applyAIMove(from, to, suffix) {
+function applyAIMove(from, to, suffix, info) {
   const aiSide = other(humanSide);
   // Last line of defence: never apply a move that isn't the AI's own legal move
   if (turn !== aiSide || !isLegalMoveFor(from, to, aiSide)) {
@@ -2131,6 +2481,9 @@ function applyAIMove(from, to, suffix) {
   const cn = moveToCN(board, from, to);
   const cap = !!board[to];
   const capP = board[to];
+  // Commentary must be built before the move: captures / checks / attacked pieces
+  // all refer to the pre-move position
+  const cmt = commentaryOn ? describeMove(board, from, to, aiSide, info || {}) : null;
   board = applyMove(board, from, to);
   const gaveCheck = kingAttacked(board, humanSide);
   const gaveChase = !gaveCheck && isChasing(board, aiSide);
@@ -2143,6 +2496,12 @@ function applyAIMove(from, to, suffix) {
   pendingAnim = { from, to, capP };
   render();
   playMoveSound(true, cap);
+  if (cmt) {
+    addComment({ ply: moveList.length, byAI: true, side: aiSide, cn,
+                 text: cmt.text, tags: cmt.tags, eval: cmt.eval });
+    // The value after this move is the engine's score for it — used by the next human move
+    if (cmt.eval != null) cmtLastEval = { ply: moveList.length, v: cmt.eval };
+  }
   if (checkGameEnd()) return true;
   if (gaveCheck) flashBanner("Check!", "check");
   setStatus(`Your move`);
@@ -2217,7 +2576,10 @@ function pickCandidate(uci) {
   lastAI.played = uci;
   // 先重渲染候选（棋盘仍是 AI 走前局面，中文翻译才正确），再落新着
   renderCandidates(lastAI.cands, uci, lastAI.book);
-  applyAIMove(from, to, " (your pick)");
+  applyAIMove(from, to, " (your pick)", {
+    candidates: lastAI.cands, score: c.score, depth: c.depth, pv: c.pv,
+    book: lastAI.book, pickedByUser: true
+  });
   if (c.score) setScore(c.score, c.depth || 0, 1);   // 开局库候选无分数，保留原评估
   lastAI.ply = moveList.length;
 }
@@ -2250,7 +2612,8 @@ async function aiMove() {
     endThinking();
     setScore("", 0);
     document.getElementById("pvs").textContent = `Opening: ${sig.name} signature move`;
-    applyAIMove(sig.from, sig.to, `（opening signature: ${sig.name}）`);
+    applyAIMove(sig.from, sig.to, `（opening signature: ${sig.name}）`,
+                { forced: true, themeName: sig.name });
     return;
   }
   const th = themeCandidates();
@@ -2343,6 +2706,7 @@ async function aiMove() {
       }
     }
     setScore(res.score, res.depth, 1);   // AI 是行棋方，引擎分已是We视角
+    noteEngineEval(res.score);           // attach the score change to the human move just played
     const cands = res.candidates || [];
     if (cands.length) {
       renderCandidates(cands, res.best, !!res.book);
@@ -2358,7 +2722,8 @@ async function aiMove() {
     if (stale() || posSig !== moveList.map(m => m.uci).join(" ")) { releaseIfMine(); return; }
     endThinking();
     const tag = res.book ? "book" : `score ${fmtScore(res.score)}`;
-    applyAIMove(from, to, usedTheme ? `（opening: ${th.name} · ${tag}）` : `（${tag}）`);
+    applyAIMove(from, to, usedTheme ? `（opening: ${th.name} · ${tag}）` : `（${tag}）`,
+                { ...res, themeName: usedTheme ? th.name : null });
     lastAI = { ply: moveList.length, played: res.best, cands, book: !!res.book };
   } catch (e) {
     if (!stale()) setStatus("Engine call failed: " + e.message, "em");
@@ -2456,6 +2821,11 @@ document.getElementById("undo").onclick = () => {
   selected = -1; legal = []; lastAI = null; reviewPly = null;
   evalHist = evalHist.filter(h => h.ply <= moveList.length);
   drawEvalTrend();
+  // Roll the coach back too, and rebase the score on the last surviving move
+  comments = comments.filter(c => c.ply <= moveList.length);
+  const lastCmt = comments.filter(c => c.eval != null).pop();
+  cmtLastEval = lastCmt ? { ply: lastCmt.ply, v: lastCmt.eval } : null;
+  renderComments();
   render();
   setStatus(turn === humanSide ? "Undone — your move" : "Undone — AI is thinking…");
   if (turn !== humanSide && !thinking) aiMove();
@@ -2556,6 +2926,22 @@ function paintThemePicker(active) {
     try { localStorage.setItem("xq_fx", fxSel.value); } catch (e) {}
     render();  // 重新画，将军圈样式才会刷新
   };
+})();
+/* AI coach switch: on by default, choice stored in localStorage */
+(function initCommentary() {
+  let saved = "1";
+  try { saved = localStorage.getItem("xq_commentary") || "1"; } catch (e) {}
+  commentaryOn = saved !== "0";
+  const t = document.getElementById("cmtToggle");
+  if (t) {
+    t.checked = commentaryOn;
+    t.onchange = () => {
+      commentaryOn = t.checked;
+      try { localStorage.setItem("xq_commentary", commentaryOn ? "1" : "0"); } catch (e) {}
+      renderComments();
+    };
+  }
+  renderComments();
 })();
 /* 设置持久化：Play as / Level / 套路 / 音效（主题与特效各自已有 xq_theme / xq_fx） */
 (function initSettings() {
@@ -2745,12 +3131,13 @@ setupEmpty.onclick = () => {
   if (!confirm("Clear the board?")) return;
   board = new Array(90).fill(null);
   moveList = []; posHistory = {}; turn = RED; selected = -1; legal = [];
+  clearComments();
   document.getElementById("capAI").textContent = "—";
   document.getElementById("capHuman").textContent = "—";
   document.getElementById("lasthint").textContent = "—";
   render();
 };
-setupStd.onclick = () => { board = parseFEN(START_FEN); moveList = []; selected = -1; legal = []; render(); };
+setupStd.onclick = () => { board = parseFEN(START_FEN); moveList = []; selected = -1; legal = []; clearComments(); render(); };
 setupCur.onclick = () => { restoreSetupOrig(); };   // 撤回本次编辑，回到进入摆谱时的局面
 
 setupFenBtn.onclick = () => {
@@ -2759,6 +3146,7 @@ setupFenBtn.onclick = () => {
   try {
     const b = parseFEN(fen);
     board = b; moveList = []; selected = -1; legal = [];
+    clearComments();
     // FEN 里的 turn 字段：w=红先（Xiangqi FEN 用 w/b 表示谁走）
     const parts = fen.split(/\s+/);
     if (parts[1] === "b") turn = BLK; else turn = RED;
@@ -2844,6 +3232,7 @@ setupApply.onclick = () => {
   selected = -1; legal = []; gameOver = false;
   moveSnaps = [board.slice()]; reviewPly = null;
   evalHist = []; drawEvalTrend();
+  clearComments();
   setScore("", 0);
   document.getElementById("capAI").textContent = "—";
   document.getElementById("capHuman").textContent = "—";

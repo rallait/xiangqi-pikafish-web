@@ -275,6 +275,26 @@
   .moves::-webkit-scrollbar-track{background:transparent}
   .moves::-webkit-scrollbar-thumb{background:var(--moves-thumb);border-radius:4px}
   .moves b{color:var(--moves-strong);font-family:"Microsoft YaHei",sans-serif;text-shadow:var(--moves-strong-glow)}
+  /* AI 解说：与棋谱同一套配色，按“AI/你”分左右色条 */
+  .comments{height:150px;overflow-y:auto;font-size:12px;line-height:1.65;color:var(--moves-color);
+    background:var(--moves-bg);border:1px solid var(--moves-border);border-radius:8px;padding:7px;
+    font-family:"Microsoft YaHei",sans-serif;transition:height .2s}
+  .comments::-webkit-scrollbar{width:8px}
+  .comments::-webkit-scrollbar-track{background:transparent}
+  .comments::-webkit-scrollbar-thumb{background:var(--moves-thumb);border-radius:4px}
+  .comments .cmt{padding:5px 7px;margin-bottom:5px;border-radius:7px;background:var(--input-bg);
+    border-left:3px solid var(--accent)}
+  .comments .cmt.you{border-left-color:var(--eval-dis,#9aa7b8)}
+  .comments .cmt.cur{box-shadow:0 0 0 1px var(--accent)}
+  .comments .cmt-head{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap;margin-bottom:2px}
+  .comments .cmt-no{font-weight:600;font-size:11.5px;color:var(--moves-strong)}
+  .comments .cmt-mv{font-family:"KaiTi","STKaiti","Microsoft YaHei",serif;font-size:13.5px;color:var(--text)}
+  .comments .cmt-tag{font-size:10px;line-height:15px;padding:0 5px;border-radius:8px;
+    border:1px solid var(--input-border);color:var(--small);white-space:nowrap}
+  .comments .cmt-body{color:var(--moves-color)}
+  .comments .cmt-eval{margin-top:2px;font-size:11px;color:var(--small)}
+  .comments .cmt-empty{color:var(--small);font-size:11.5px;line-height:1.7}
+  #cmtToggle{margin:0}
   .score{font-size:17px;font-weight:700;color:var(--score);text-shadow:var(--score-glow);line-height:1.4}
   .evalbar{position:relative;height:14px;border-radius:7px;overflow:hidden;
            border:1px solid var(--card-border);background:var(--input-bg);margin-bottom:8px}
@@ -711,6 +731,14 @@
       <div class="pvs" id="pvs">尚无分析</div>
     </div>
 
+    <div class="card" id="commentCard">
+      <h3>AI 解说<span class="h3-note">每步用意</span>
+        <label class="sw" style="margin-left:auto;font-size:11.5px"><input type="checkbox" id="cmtToggle" checked> 开启</label>
+      </h3>
+      <div class="comments" id="comments"><span class="cmt-empty">走一步棋，这里会解释双方每一步的用意。</span></div>
+      <div class="tip" id="cmtOff" hidden>解说已关闭。勾选「开启」后，从下一步起继续解说。</div>
+    </div>
+
     <div class="card">
       <h3>着法记录<span class="h3-note">点任意一步可回看</span><button id="exportMoves" class="mini" title="导出当前棋谱为文本文件">导出棋谱</button></h3>
       <div class="review" id="reviewBar" hidden>
@@ -978,6 +1006,7 @@ function resetBoard() {
   posHistory = {};
   posHistory[posKey(board, turn)] = 1;
   moveSnaps = [board.slice()]; reviewPly = null;
+  clearComments();
 }
 
 /* ================= 重复局面 / 长打禁着 ================= */
@@ -1216,6 +1245,316 @@ function moveToCN(b, from, to) {
       : numStr(fileNum(c2, side), side);
   } else body = "平", tail = numStr(fileNum(c2, side), side);
   return head + body + tail;
+}
+
+/* ================= AI 解说（纯本地生成，不额外调用引擎） =================
+   解说只消费引擎已有的 score / pv / MultiPV candidates，以及走子前后的局面、
+   合法着法与将军/捉子判定，所以不会新增搜索、不联网。关闭开关时连文本都不生成。 */
+let commentaryOn = true;
+let comments = [];            // [{ply, byAI, side, cn, text, tags, eval, evalDelta}]
+let cmtLastEval = null;       // 上一手 AI 视角评估 {ply, v}，用于“评分变化”
+
+const CVAL = { R: 9, C: 4.5, N: 4, B: 2, A: 2, P: 1, K: 1000 };
+
+function cmtName(p) { return NAME[p] || p || ""; }
+
+function cmtVal(p, i) {
+  if (!p) return 0;
+  const t = p.toUpperCase();
+  if (t === "P") {
+    const red = isRed(p);
+    return (red ? rowOf(i) >= 5 : rowOf(i) <= 4) ? 2 : 1;   // 过河兵按 2 兵算
+  }
+  return CVAL[t] || 0;
+}
+
+/* 引擎评分串（AI 视角）→ 兵值；mate 用 ±99 表示 */
+function cmtEval(sc) {
+  const [k, v] = (sc || "").split(" ");
+  if (k === "cp") return +v / 100;
+  if (k === "mate") return +v > 0 ? 99 : -99;
+  return null;
+}
+
+function cmtEvalPhrase(v) {
+  if (v == null) return "";
+  if (v >= 99) return "AI 已算出绝杀";
+  if (v <= -99) return "你已算出绝杀";
+  if (Math.abs(v) < 0.15) return "局势均衡";
+  return v > 0 ? `AI 领先 ${v.toFixed(1)} 兵` : `你领先 ${(-v).toFixed(1)} 兵`;
+}
+
+/* 指定棋盘上的 PV 翻译：解说要在走子前局面翻译，不能复用读全局 board 的 pvToCn */
+function cmtPvToCn(b, pvStr, maxN) {
+  const toks = (pvStr || "").split(/\s+/).filter(t => t.length === 4).slice(0, maxN || 5);
+  const bb = b.slice();
+  const out = [];
+  for (const t of toks) {
+    const from = idx(FILES.indexOf(t[0]), +t[1]);
+    const to = idx(FILES.indexOf(t[2]), +t[3]);
+    if (from < 0 || to < 0 || !bb[from]) break;
+    out.push(moveToCN(bb, from, to));
+    const nb = applyMove(bb, from, to);
+    for (let i = 0; i < 90; i++) bb[i] = nb[i];
+  }
+  return out.join("  ");
+}
+
+function cmtUciCn(b, uci) {
+  if (!uci || uci.length < 4) return uci || "";
+  const from = idx(FILES.indexOf(uci[0]), +uci[1]);
+  const to = idx(FILES.indexOf(uci[2]), +uci[3]);
+  if (from < 0 || to < 0 || !b[from]) return uci;
+  return moveToCN(b, from, to);
+}
+
+/* side 方能吃到的对方棋子（不含将/帅），按子力价值从高到低 */
+function cmtThreats(b, side) {
+  const enemy = other(side);
+  const out = [], seen = {};
+  for (const m of pseudoMoves(b, side)) {
+    const q = b[m.to];
+    if (!q || sideOf(q) !== enemy || q.toUpperCase() === "K" || seen[m.to]) continue;
+    seen[m.to] = 1;
+    out.push({ idx: m.to, p: q, from: m.from, attacker: b[m.from] });
+  }
+  out.sort((a, b2) => cmtVal(b2.p, b2.idx) - cmtVal(a.p, a.idx));
+  return out;
+}
+
+function cmtQuiet(p) {
+  const t = p.toUpperCase();
+  if (t === "R") return "车路展开，保持对要道的压力";
+  if (t === "C") return "炮位调整，保留后续攻势";
+  if (t === "N") return "马步灵活，寻找更好的落点";
+  if (t === "P") return "兵卒推进，慢慢压缩对方空间";
+  if (t === "A" || t === "B") return "巩固帅府，先求阵形稳固";
+  if (t === "K") return "帅府微调，避开潜在威胁";
+  return "调整阵形，等待更好的机会";
+}
+
+/* 生成一手棋的解说：ctx 可带 score / pv / candidates / book / themeName / forced / pickedByUser */
+function describeMove(b0, from, to, side, ctx) {
+  ctx = ctx || {};
+  const p = b0[from], capP = b0[to];
+  if (!p) return { text: "", tags: [], eval: null };
+  const t = p.toUpperCase();
+  const b1 = applyMove(b0, from, to);
+  const enemy = other(side);
+  const isCheck = kingAttacked(b1, enemy);
+  const wasCheck = kingAttacked(b0, side);
+  const mate = isCheck && allLegalMoves(b1, enemy).length === 0;
+  const lead = [], parts = [], tags = [];
+  const evalV = cmtEval(ctx.score);
+
+  if (ctx.pickedByUser) lead.push("你从候选里改选了这手");
+  if (ctx.book) lead.push("职业开局库的高频着法，按职业实战出现频率挑选");
+  if (ctx.forced) lead.push(`这是「${ctx.themeName || "所选套路"}」的招牌首着，先把布局骨架摆出来`);
+  else if (ctx.themeName) lead.push(`按「${ctx.themeName}」套路选出的应手`);
+
+  if (mate) {
+    parts.push("一将到底，对方已经没有合法应手，直接成杀");
+    tags.push("绝杀");
+  } else if (isCheck) {
+    parts.push("将军，逼对方先应将，抢到下一手的主动权");
+    tags.push("将军");
+  }
+  if (wasCheck && !mate) { parts.unshift("先化解将军"); tags.unshift("解将"); }
+
+  if (capP) {
+    const cv = cmtVal(capP, to), pv = cmtVal(p, from);
+    const exposed = cmtThreats(b1, enemy).some(x => x.idx === to);
+    if (!exposed) {
+      if (cv >= 3) {
+        parts.push(`吃掉对方${cmtName(capP)}，净赚约 ${cv.toFixed(1)} 兵`);
+        tags.push("得子");
+      } else {
+        parts.push(`吃掉落单的${cmtName(capP)}，先取实利`);
+        tags.push("得子");
+      }
+    } else {
+      const diff = cv - pv;
+      if (diff >= 2) {
+        parts.push(`吃掉对方${cmtName(capP)}，对方虽能反吃${cmtName(p)}，兑子后仍净赚约 ${diff.toFixed(1)} 兵`);
+        tags.push("得子");
+      } else if (diff <= -2) {
+        parts.push(`用${cmtName(p)}换对方${cmtName(capP)}，子力上略亏，靠位置与先手补偿`);
+        tags.push("兑子");
+      } else {
+        parts.push(`兑掉对方${cmtName(capP)}，双方子力相当，局面更简明`);
+        tags.push("兑子");
+      }
+    }
+  }
+
+  // 防守：走子前被对方盯着的重子，走完后脱身/被掩护
+  if (!wasCheck) {
+    const beforeThreats = cmtThreats(b0, enemy);
+    const afterSet = new Set(cmtThreats(b1, enemy).map(x => x.idx));
+    let rescued = null;
+    for (const x of beforeThreats) {
+      if (cmtVal(x.p, x.idx) < 4) continue;
+      if (x.idx === from) {
+        if (!afterSet.has(to)) { rescued = x; break; }          // 受攻的子自己走开
+      } else if (b1[x.idx] === x.p && !afterSet.has(x.idx)) {
+        rescued = x; break;                                     // 用别的子掩护/挡线
+      }
+    }
+    if (rescued) {
+      parts.push(`被${cmtName(rescued.attacker)}盯着的${cmtName(rescued.p)}脱身，避免丢子`);
+      tags.push("防守");
+    }
+  }
+
+  // 进攻：这手之后盯上的对方棋子
+  const atk = cmtThreats(b1, side).filter(x => x.idx !== to && cmtVal(x.p, x.idx) >= 2);
+  if (atk.length) {
+    const top = atk[0];
+    const gain = cmtVal(top.p, top.idx) - cmtVal(top.attacker, top.from);
+    if (gain >= 2) {
+      parts.push(`反手捉住对方${cmtName(top.p)}，形成得子威胁`);
+      tags.push("捉子");
+    } else if (cmtVal(top.p, top.idx) >= 4) {
+      parts.push(`继续盯着对方${cmtName(top.p)}`);
+      tags.push("捉子");
+    }
+    if (atk.length > 1 && cmtVal(atk[1].p, atk[1].idx) >= 4)
+      parts.push(`同时威胁${cmtName(atk[1].p)}`);
+  }
+
+  // 位置：开放线、过河、中路要道、开局出子
+  const tc = colOf(to), tr = rowOf(to), fr = rowOf(from);
+  const crossed = side === RED ? tr >= 5 : tr <= 4;
+  const wasCrossed = side === RED ? fr >= 5 : fr <= 4;
+  if (t === "R") {
+    let open = true;
+    for (let r = 0; r < 10; r++) {
+      const q = b1[idx(tc, r)];
+      if (q && q.toUpperCase() === "P") { open = false; break; }
+    }
+    if (open) { parts.push("占住开放线，车路直通要道"); tags.push("控线"); }
+  }
+  if (!capP && crossed && !wasCrossed && ["R", "C", "N", "P"].includes(t)) {
+    parts.push("过河压上，扩大活动空间");
+    tags.push("过河");
+  }
+  if (tc === 4 && colOf(from) !== 4 && ["R", "C", "N"].includes(t)) {
+    parts.push("抢占中路要道，压住对方的活动空间");
+    tags.push("控要道");
+  }
+  if (moveList.length < BOOK_PLIES && !importedGame && ["R", "C", "N"].includes(t) &&
+      (side === RED ? fr <= 2 : fr >= 7)) {
+    parts.push("出子争先，尽快完成部署");
+    tags.push("开局");
+  }
+
+  // 候选对比：用了 MultiPV 的排序与分差
+  const movedUci = uciOf(from, to);
+  if (ctx.candidates && ctx.candidates.length > 1) {
+    const rank = ctx.candidates.findIndex(c => c.uci === movedUci);
+    if (rank > 0) {
+      const firstCn = cmtUciCn(b0, ctx.candidates[0].uci);
+      if (ctx.book) parts.push(`在职业实战热门度里排第 ${rank + 1}（最热是${firstCn}）`);
+      else parts.push(`引擎 MultiPV 里排第 ${rank + 1}（首选${firstCn}），这是套路/策略取舍`);
+    } else if (rank === 0 && !ctx.book) {
+      const s1 = ctx.candidates[0].score || "", s2 = ctx.candidates[1].score || "";
+      const v1 = cmtEval(s1), v2 = cmtEval(s2);
+      if (s1.indexOf("mate ") === 0 && s2.indexOf("mate ") !== 0)
+        parts.push("首选已经能算出绝杀，其他候选都明显不如");
+      else if (v1 != null && v2 != null && v1 < 99 && v2 > -99 && v1 - v2 >= 0.25)
+        parts.push(`比次优着法多出约 ${(v1 - v2).toFixed(1)} 兵优势`);
+    }
+  }
+
+  // 主变优先用“这手棋所在的 MultiPV 线路”，套路着法才有准确续着
+  const chosenCand = ctx.candidates ? ctx.candidates.find(c => c.uci === movedUci) : null;
+  const planPv = (chosenCand && chosenCand.pv) || ctx.pv;
+  if (planPv && (planPv.match(/\b[a-i]\d[a-i]\d\b/g) || []).length >= 2) {
+    const plan = cmtPvToCn(b0, planPv, 5);
+    if (plan) parts.push(`引擎主变：${plan}`);
+  }
+
+  const all = lead.concat(parts);
+  if (!all.length) all.push(cmtQuiet(p));
+  return {
+    text: all.join("；") + "。",
+    tags: [...new Set(tags)].slice(0, 3),
+    eval: evalV
+  };
+}
+
+function addComment(e) {
+  if (!commentaryOn) return;
+  comments = comments.filter(c => c.ply < e.ply);
+  comments.push(e);
+  if (comments.length > 80) comments = comments.slice(-80);
+  renderComments();
+}
+
+function clearComments() {
+  comments = [];
+  cmtLastEval = null;
+  renderComments();
+}
+
+/* AI 每步搜索的分值（AI 视角）落到刚走完的那手人类棋上：给出评分变化 */
+function noteEngineEval(scoreStr) {
+  const v = cmtEval(scoreStr);
+  if (v == null) return;
+  const ply = moveList.length;
+  const c = comments[comments.length - 1];
+  if (commentaryOn && c && !c.byAI && c.ply === ply) {
+    c.eval = v;
+    if (cmtLastEval && cmtLastEval.v != null && cmtLastEval.ply < ply)
+      c.evalDelta = v - cmtLastEval.v;
+    renderComments();
+  }
+  cmtLastEval = { ply, v };
+}
+
+function renderComments() {
+  const box = document.getElementById("comments");
+  if (!box) return;
+  const card = document.getElementById("commentCard");
+  const off = document.getElementById("cmtOff");
+  if (card) card.classList.toggle("off", !commentaryOn);
+  if (off) off.hidden = commentaryOn;
+  box.hidden = !commentaryOn;
+  if (!commentaryOn) return;
+  if (!comments.length) {
+    box.innerHTML = `<span class="cmt-empty">走一步棋，这里会解释双方每一步的用意。</span>`;
+    return;
+  }
+  const curPly = reviewPly === null ? moveList.length : reviewPly;
+  box.innerHTML = comments.slice(-40).map(c => {
+    const tags = (c.tags || []).map(t => `<span class="cmt-tag">${t}</span>`).join("");
+    let ev = "";
+    if (c.eval != null) {
+      ev = `<div class="cmt-eval">评估：${cmtEvalPhrase(c.eval)}`;
+      if (c.evalDelta != null) {
+        const d = c.evalDelta;
+        if (d >= 0.15) ev += ` · AI 比上一轮多得 ${d.toFixed(1)} 兵`;
+        else if (d <= -0.15) ev += ` · 你扳回 ${(-d).toFixed(1)} 兵`;
+        else ev += ` · 与上一轮基本持平`;
+      }
+      ev += `</div>`;
+    }
+    return `<div class="cmt${c.byAI ? "" : " you"}${c.ply === curPly ? " cur" : ""}" data-ply="${c.ply}">` +
+      `<div class="cmt-head"><span class="cmt-no">第 ${c.ply} 手 · ${c.byAI ? "AI" : "你"}</span>` +
+      `<span class="cmt-mv">${c.cn}</span>${tags}</div>` +
+      `<div class="cmt-body">${c.text}</div>${ev}</div>`;
+  }).join("");
+  box.scrollTop = box.scrollHeight;
+}
+
+/* 回看/走子只切换高亮，不重建列表 */
+function markCurrentComment() {
+  const box = document.getElementById("comments");
+  if (!box) return;
+  const curPly = reviewPly === null ? moveList.length : reviewPly;
+  box.querySelectorAll(".cmt").forEach(el => {
+    el.classList.toggle("cur", +el.dataset.ply === curPly);
+  });
 }
 
 /* ================= 绘制 ================= */
@@ -1779,7 +2118,7 @@ function updateCaptured() {
   h.innerHTML = fmt(byHuman) || "<span class='lbl'>—</span>";
 }
 
-function render() { drawPieces(); renderMoves(); updateCaptured(); }
+function render() { drawPieces(); renderMoves(); updateCaptured(); markCurrentComment(); }
 
 function renderMoves() {
   const box = document.getElementById("moves");
@@ -2042,6 +2381,7 @@ function doHumanMove(from, to) {
   const cn = moveToCN(board, from, to);
   const cap = !!board[to];
   const capP = board[to];
+  const cmt = commentaryOn ? describeMove(board, from, to, humanSide, {}) : null;
   board = applyMove(board, from, to);
   const gaveCheck = kingAttacked(board, other(humanSide));
   const gaveChase = !gaveCheck && isChasing(board, humanSide);
@@ -2055,6 +2395,8 @@ function doHumanMove(from, to) {
   render();
   playMoveSound(false, cap);
   document.getElementById("lasthint").textContent = `上一手：你 ${cn}`;
+  if (cmt) addComment({ ply: moveList.length, byAI: false, side: humanSide, cn,
+                        text: cmt.text, tags: cmt.tags, eval: null });
   if (checkGameEnd()) return;
   if (gaveCheck) flashBanner("将军！", "check");
   setStatus(`AI 思考中…`);
@@ -2114,7 +2456,7 @@ function isLegalMoveFor(from, to, side) {
   return legalMovesFrom(board, from, side).some(m => m.to === to);
 }
 
-function applyAIMove(from, to, suffix) {
+function applyAIMove(from, to, suffix, info) {
   const aiSide = other(humanSide);
   // 最后一道防线：不合法/不属于 AI 的着法一律不落盘，直接重算
   if (turn !== aiSide || !isLegalMoveFor(from, to, aiSide)) {
@@ -2130,6 +2472,8 @@ function applyAIMove(from, to, suffix) {
   const cn = moveToCN(board, from, to);
   const cap = !!board[to];
   const capP = board[to];
+  // 解说必须在走子前生成：吃子、将军、被攻子等判断都基于走前局面
+  const cmt = commentaryOn ? describeMove(board, from, to, aiSide, info || {}) : null;
   board = applyMove(board, from, to);
   const gaveCheck = kingAttacked(board, humanSide);
   const gaveChase = !gaveCheck && isChasing(board, aiSide);
@@ -2142,6 +2486,12 @@ function applyAIMove(from, to, suffix) {
   pendingAnim = { from, to, capP };
   render();
   playMoveSound(true, cap);
+  if (cmt) {
+    addComment({ ply: moveList.length, byAI: true, side: aiSide, cn,
+                 text: cmt.text, tags: cmt.tags, eval: cmt.eval });
+    // 这手之后局面的评估就取引擎给这手的评分，供下一手人类棋计算分差
+    if (cmt.eval != null) cmtLastEval = { ply: moveList.length, v: cmt.eval };
+  }
   if (checkGameEnd()) return true;
   if (gaveCheck) flashBanner("将军！", "check");
   setStatus(`轮到你走棋`);
@@ -2215,7 +2565,10 @@ function pickCandidate(uci) {
   lastAI.played = uci;
   // 先重渲染候选（棋盘仍是 AI 走前局面，中文翻译才正确），再落新着
   renderCandidates(lastAI.cands, uci, lastAI.book);
-  applyAIMove(from, to, "（你选的候选着法）");
+  applyAIMove(from, to, "（你选的候选着法）", {
+    candidates: lastAI.cands, score: c.score, depth: c.depth, pv: c.pv,
+    book: lastAI.book, pickedByUser: true
+  });
   if (c.score) setScore(c.score, c.depth || 0, 1);   // 开局库候选无分数，保留原评估
   lastAI.ply = moveList.length;
 }
@@ -2247,7 +2600,8 @@ async function aiMove() {
     endThinking();
     setScore("", 0);
     document.getElementById("pvs").textContent = `开局套路：${sig.name} 的招牌首着`;
-    applyAIMove(sig.from, sig.to, `（套路首着：${sig.name}）`);
+    applyAIMove(sig.from, sig.to, `（套路首着：${sig.name}）`,
+                { forced: true, themeName: sig.name });
     return;
   }
   const th = themeCandidates();
@@ -2340,6 +2694,7 @@ async function aiMove() {
       }
     }
     setScore(res.score, res.depth, 1);   // AI 是行棋方，引擎分已是我方视角
+    noteEngineEval(res.score);           // 把这手搜索分差记到刚走完的人类棋上
     const cands = res.candidates || [];
     if (cands.length) {
       renderCandidates(cands, res.best, !!res.book);
@@ -2355,7 +2710,8 @@ async function aiMove() {
     if (stale() || posSig !== moveList.map(m => m.uci).join(" ")) { releaseIfMine(); return; }
     endThinking();
     const tag = res.book ? "开局库" : `评分 ${fmtScore(res.score)}`;
-    applyAIMove(from, to, usedTheme ? `（套路：${th.name} · ${tag}）` : `（${tag}）`);
+    applyAIMove(from, to, usedTheme ? `（套路：${th.name} · ${tag}）` : `（${tag}）`,
+                { ...res, themeName: usedTheme ? th.name : null });
     lastAI = { ply: moveList.length, played: res.best, cands, book: !!res.book };
   } catch (e) {
     if (!stale()) setStatus("引擎调用失败：" + e.message, "em");
@@ -2453,6 +2809,11 @@ document.getElementById("undo").onclick = () => {
   selected = -1; legal = []; lastAI = null; reviewPly = null;
   evalHist = evalHist.filter(h => h.ply <= moveList.length);
   drawEvalTrend();
+  // 解说同步回退：删掉被悔掉的手，评分基准回到悔棋后的最后一手
+  comments = comments.filter(c => c.ply <= moveList.length);
+  const lastCmt = comments.filter(c => c.eval != null).pop();
+  cmtLastEval = lastCmt ? { ply: lastCmt.ply, v: lastCmt.eval } : null;
+  renderComments();
   render();
   setStatus(turn === humanSide ? "已悔棋，轮到你走棋" : "已悔棋，AI 思考中…");
   if (turn !== humanSide && !thinking) aiMove();
@@ -2553,6 +2914,22 @@ function paintThemePicker(active) {
     try { localStorage.setItem("xq_fx", fxSel.value); } catch (e) {}
     render();  // 重新画，将军圈样式才会刷新
   };
+})();
+/* AI 解说开关：默认开启，选择写入 localStorage */
+(function initCommentary() {
+  let saved = "1";
+  try { saved = localStorage.getItem("xq_commentary") || "1"; } catch (e) {}
+  commentaryOn = saved !== "0";
+  const t = document.getElementById("cmtToggle");
+  if (t) {
+    t.checked = commentaryOn;
+    t.onchange = () => {
+      commentaryOn = t.checked;
+      try { localStorage.setItem("xq_commentary", commentaryOn ? "1" : "0"); } catch (e) {}
+      renderComments();
+    };
+  }
+  renderComments();
 })();
 /* 设置持久化：我执 / 难度 / 套路 / 音效（主题与特效各自已有 xq_theme / xq_fx） */
 (function initSettings() {
@@ -2742,12 +3119,13 @@ setupEmpty.onclick = () => {
   if (!confirm("确定清空棋盘？")) return;
   board = new Array(90).fill(null);
   moveList = []; posHistory = {}; turn = RED; selected = -1; legal = [];
+  clearComments();
   document.getElementById("capAI").textContent = "—";
   document.getElementById("capHuman").textContent = "—";
   document.getElementById("lasthint").textContent = "—";
   render();
 };
-setupStd.onclick = () => { board = parseFEN(START_FEN); moveList = []; selected = -1; legal = []; render(); };
+setupStd.onclick = () => { board = parseFEN(START_FEN); moveList = []; selected = -1; legal = []; clearComments(); render(); };
 setupCur.onclick = () => { restoreSetupOrig(); };   // 撤回本次编辑，回到进入摆谱时的局面
 
 setupFenBtn.onclick = () => {
@@ -2756,6 +3134,7 @@ setupFenBtn.onclick = () => {
   try {
     const b = parseFEN(fen);
     board = b; moveList = []; selected = -1; legal = [];
+    clearComments();
     // FEN 里的 turn 字段：w=红先（中国象棋 FEN 用 w/b 表示谁走）
     const parts = fen.split(/\s+/);
     if (parts[1] === "b") turn = BLK; else turn = RED;
@@ -2841,6 +3220,7 @@ setupApply.onclick = () => {
   selected = -1; legal = []; gameOver = false;
   moveSnaps = [board.slice()]; reviewPly = null;
   evalHist = []; drawEvalTrend();
+  clearComments();
   setScore("", 0);
   document.getElementById("capAI").textContent = "—";
   document.getElementById("capHuman").textContent = "—";
