@@ -294,6 +294,14 @@
   .comments .cmt-body{color:var(--moves-color)}
   .comments .cmt-eval{margin-top:2px;font-size:11px;color:var(--small)}
   .comments .cmt-empty{color:var(--small);font-size:11.5px;line-height:1.7}
+  /* AI 预演：解说卡片内的按钮、步数与旁白，复用现有主题变量 */
+  .pvbar{display:flex;align-items:center;gap:6px;margin:-2px 0 7px}
+  .pvbar .mini{margin-left:0}
+  .pvbar select{width:auto;padding:3px 7px;font-size:11px;border-radius:6px}
+  .pvline{font-size:11.5px;color:var(--moves-strong);line-height:1.55;
+    font-family:"Microsoft YaHei",sans-serif;background:var(--input-bg);
+    border:1px dashed var(--input-border);border-radius:7px;padding:4px 7px;margin:0 0 7px}
+  .pvline[hidden]{display:none}
   #cmtToggle{margin:0}
   #commentCard.off{border-style:dashed;opacity:.85}
   #commentCard.off h3{color:var(--small);text-shadow:none}
@@ -738,6 +746,14 @@
       <h3>AI 解说<span class="h3-note">每步用意</span>
         <label class="sw" style="margin-left:auto;font-size:11.5px"><input type="checkbox" id="cmtToggle" checked> 开启</label>
       </h3>
+      <div class="pvbar">
+        <button id="previewBtn" class="mini" title="让引擎把主变接下来几步临时演示在棋盘上，不会真的走子">AI 预演</button>
+        <select id="previewSteps" title="预演步数（只取引擎主变）">
+          <option value="3">3 步</option>
+          <option value="5">5 步</option>
+        </select>
+      </div>
+      <div class="pvline" id="previewLine" hidden></div>
       <div class="comments" id="comments"><span class="cmt-empty">走一步棋，这里会解释双方每一步的用意。</span></div>
       <div class="tip" id="cmtOff" hidden>解说已关闭。勾选「开启」后，从下一步起继续解说。</div>
     </div>
@@ -954,11 +970,28 @@ let baseFen = null;         // 摆谱导入时的基准局面：引擎从它重�
 let moveSnaps = [];         // moveSnaps[i] = 走完第 i 手后的局面；[0] 是开局局面（棋谱回看用）
 let reviewPly = null;       // null=实时局面；n=正在回看第 n 手之后的局面
 
-/* 回看时棋盘用快照，其余一切照常 */
+/* AI 预演：只把主变临时叠加到棋盘上，绝不改 board / moveList / posHistory，
+   因此撤销演示时对局数据天然不变，只需还原界面快照。 */
+let previewActive = false;  // 正在逐步演示主变
+let previewBusy = false;    // 正在向引擎请求一次主变分析
+let previewMoves = [];      // [{from,to,uci,cn,label,capP,side}]
+let previewBoards = [];     // previewBoards[k] = 演示完第 k 步的局面
+let previewTurns = [];      // 对应演示完第 k 步后的行棋方
+let previewIdx = 0;         // 已演示到第几步（1-based）
+let previewBoard = null;    // 当前演示用的临时棋盘
+let previewTurn = RED;
+let previewTimer = null;
+let previewToken = 0;       // 作废在途分析：每次开始/取消都自增
+let previewSnap = null;     // 演示前的界面快照
+const PREVIEW_STEP_MS = 720;
+
+/* 回看时棋盘用快照，其余一切照常；预演优先使用临时棋盘 */
 function viewBoard() {
+  if (previewActive && previewBoard) return previewBoard;
   return reviewPly === null ? board : (moveSnaps[reviewPly] || board);
 }
 function viewTurn() {
+  if (previewActive) return previewTurn;
   if (reviewPly === null) return turn;
   const m = moveList[reviewPly - 1];
   if (!m) return turn;
@@ -1257,6 +1290,7 @@ let commentaryOn = true;
 let comments = [];            // [{ply, byAI, side, cn, text, tags, eval, evalDelta}]
 let cmtLastEval = null;       // 上一手 AI 视角评估 {ply, v}，用于“评分变化”
 let cmtEvalHistory = [];      // [{ply, v}]：与开关/显示无关的评分基准，悔棋时按手数截断
+const CMT_EN = false;
 
 const CVAL = { R: 9, C: 4.5, N: 4, B: 2, A: 2, P: 1, K: 1000 };
 
@@ -1326,18 +1360,664 @@ function cmtThreats(b, side) {
   return out;
 }
 
-function cmtQuiet(p) {
-  const t = p.toUpperCase();
-  if (t === "R") return "车路展开，保持对要道的压力";
-  if (t === "C") return "炮位调整，保留后续攻势";
-  if (t === "N") return "马步灵活，寻找更好的落点";
-  if (t === "P") return "兵卒推进，慢慢压缩对方空间";
-  if (t === "A" || t === "B") return "巩固帅府，先求阵形稳固";
-  if (t === "K") return "帅府微调，避开潜在威胁";
-  return "调整阵形，等待更好的机会";
+/* ---------- 具体局面分析辅助（中英文共用同一套逻辑） ---------- */
+/* ---------- 具体局面分析辅助（中英文共用同一套逻辑） ---------- */
+/* ---------- 具体局面分析辅助（中英文共用同一套逻辑） ---------- */
+/* ---------- 具体局面分析辅助（中英文共用同一套逻辑） ---------- */
+/* ---------- 具体局面分析辅助（中英文共用同一套逻辑） ---------- */
+/* ---------- 具体局面分析辅助（中英文共用同一套逻辑） ---------- */
+/* ---------- 具体局面分析辅助（中英文共用同一套逻辑） ---------- */
+/* ---------- 具体局面分析辅助（中英文共用同一套逻辑） ---------- */
+/* ---------- 具体局面分析辅助（中英文共用同一套逻辑） ---------- */
+function cmtT(zh, en) { return CMT_EN ? en : zh; }
+
+function cmtFileNo(i, side) { return CMT_EN ? fileNum(colOf(i), side) : numStr(fileNum(colOf(i), side), side); }
+function cmtFile(i, side) { return cmtT(`${cmtFileNo(i, side)}路`, `file ${cmtFileNo(i, side)}`); }
+function cmtOwnRank(i, side) {
+  const n = side === RED ? rowOf(i) + 1 : 10 - rowOf(i);
+  const s = CMT_EN ? n : (n === 10 ? (side === RED ? "十" : "10") : numStr(n, side));
+  return cmtT(`己方第${s}线`, `own rank ${s}`);
+}
+function cmtZone(i) {
+  const c = colOf(i);
+  return cmtT(c <= 2 ? "左翼" : c >= 6 ? "右翼" : "中路",
+              c <= 2 ? "the left wing" : c >= 6 ? "the right wing" : "the centre");
+}
+
+/* 开局/中局/残局：按手数、剩余子力和兵数分层 */
+function cmtPhase(b, ply) {
+  let total = 0, pieces = 0, pawns = 0;
+  for (let i = 0; i < 90; i++) {
+    const p = b[i];
+    if (!p || p.toUpperCase() === "K") continue;
+    pieces++;
+    total += cmtVal(p, i);
+    if (p.toUpperCase() === "P") pawns++;
+  }
+  if (ply < 24 && total >= 38) return "opening";
+  if (total <= 26 || pieces <= 14 || pawns <= 4) return "endgame";
+  return "middlegame";
+}
+function cmtPhaseName(ph) {
+  return cmtT(ph === "opening" ? "开局" : ph === "endgame" ? "残局" : "中局",
+              ph === "opening" ? "Opening" : ph === "endgame" ? "Endgame" : "Middlegame");
+}
+
+/* 能合法走到 i 格的棋子（已过滤掉会送将的着法） */
+function cmtLegalAttackers(b, i, side) {
+  const out = [], seen = {};
+  for (const m of pseudoMoves(b, side)) {
+    if (m.to !== i || m.from === i || seen[m.from]) continue;
+    if (kingAttacked(applyMove(b, m.from, m.to), side)) continue;
+    seen[m.from] = 1;
+    out.push({ p: b[m.from], from: m.from });
+  }
+  return out;
+}
+function cmtDefended(b, i, side) { return cmtDefenders(b, i, side).length > 0; }
+
+/* 能保护 i 格己方棋子的子：把 i 暂时当成对方棋子，再看法定着法能否吃回 */
+function cmtDefenders(b, i, side) {
+  const target = b[i];
+  if (!target || sideOf(target) !== side) return [];
+  const bb = b.slice();
+  bb[i] = side === RED ? "p" : "P";
+  const out = [], seen = {};
+  for (const m of pseudoMoves(bb, side)) {
+    if (m.to !== i || m.from === i || seen[m.from]) continue;
+    const nb = b.slice();
+    nb[m.from] = null;
+    nb[i] = b[m.from];
+    if (kingAttacked(nb, side)) continue;
+    seen[m.from] = 1;
+    out.push({ p: b[m.from], from: m.from });
+  }
+  return out;
+}
+
+/* 这枚子是否正挡着己方将帅的要道（挪开就会露将） */
+function cmtPinned(b, i, side) {
+  const p = b[i];
+  if (!p || p.toUpperCase() === "K") return false;
+  const bb = b.slice();
+  bb[i] = null;
+  return !kingAttacked(b, side) && kingAttacked(bb, side);
+}
+
+function cmtDeveloped(b, side) {
+  const home = side === RED ? new Set([0, 1, 7, 8, 19, 25])
+                            : new Set([81, 82, 88, 89, 64, 70]);
+  let n = 0;
+  for (let i = 0; i < 90; i++) {
+    const p = b[i];
+    if (p && sideOf(p) === side && ["R", "C", "N"].includes(p.toUpperCase()) && !home.has(i)) n++;
+  }
+  return n;
+}
+function cmtPawnInfo(b, side) {
+  let total = 0, crossed = 0;
+  for (let i = 0; i < 90; i++) {
+    const p = b[i];
+    if (!p || p.toUpperCase() !== "P" || sideOf(p) !== side) continue;
+    total++;
+    if (side === RED ? rowOf(i) >= 5 : rowOf(i) <= 4) crossed++;
+  }
+  return { total, crossed };
+}
+function cmtPassedPawn(b, i, side) {
+  const dir = side === RED ? 1 : -1;
+  for (let r = rowOf(i) + dir; r >= 0 && r <= 9; r += dir) {
+    for (let dc = -1; dc <= 1; dc++) {
+      const c = colOf(i) + dc;
+      if (c < 0 || c > 8) continue;
+      const q = b[idx(c, r)];
+      if (q && q.toUpperCase() === "P" && sideOf(q) !== side) return false;
+    }
+  }
+  return true;
+}
+function cmtGuardCount(b, side) {
+  let n = 0;
+  for (const p of b) if (p && sideOf(p) === side && ["A", "B"].includes(p.toUpperCase())) n++;
+  return n;
+}
+function cmtEmptyCannon(b, side, to, t) {
+  if (t !== "C" || colOf(to) !== 4) return false;
+  const enemy = other(side);
+  return !b[idx(4, enemy === RED ? 3 : 6)];   // 对方中兵不在了，中路炮成空头
+}
+/* 这步具体怎么走：棋子、起点/终点线路、进退格数、是否吃子 */
+function cmtAction(b0, from, to, side, t) {
+  const p = b0[from], capP = b0[to];
+  const f = cmtFile(from, side), tt = cmtFile(to, side);
+  const r1 = rowOf(from), r2 = rowOf(to), d = Math.abs(r2 - r1);
+  const fwd = side === RED ? r2 > r1 : r2 < r1;
+  const cap = capP ? cmtT(`吃掉${cmtName(capP)}`, `capturing the ${cmtName(capP)}`) : "";
+  if (t === "R" || t === "C") {
+    const name = t === "R" ? cmtT("车", "rook") : cmtT("炮", "cannon");
+    if (r1 === r2) return cmtT(`${name}从${f}平到${tt}${cap}`,
+      `The ${name} swings from ${f} to ${tt}${cap ? ", " + cap : ""}`);
+    if (colOf(from) === colOf(to)) return cmtT(`${name}沿${f}${fwd ? "进" : "退"}${numStr(d, side)}格${cap}`,
+      `The ${name} goes ${fwd ? "forward" : "back"} ${d} rank${d > 1 ? "s" : ""} along ${f}${cap ? ", " + cap : ""}`);
+    return cmtT(`${name}从${f}${fwd ? "进" : "退"}${numStr(d, side)}格到${tt}${cap}`,
+      `The ${name} goes ${fwd ? "forward" : "back"} ${d} rank${d > 1 ? "s" : ""} from ${f} to ${tt}${cap ? ", " + cap : ""}`);
+  }
+  if (t === "N") return cmtT(`马从${f}跳到${tt}，落点靠近${cmtZone(to)}${cap}`,
+    `The horse jumps from ${f} to ${tt}, landing near ${cmtZone(to)}${cap ? ", " + cap : ""}`);
+  if (t === "P") {
+    if (r1 === r2) return cmtT(`兵从${f}平到${tt}${cap}`, `The pawn slides from ${f} to ${tt}${cap ? ", " + cap : ""}`);
+    if (colOf(from) === colOf(to)) return cmtT(`兵沿${f}${fwd ? "向前" : "向后"}${d}格${cap}`,
+      `The pawn steps ${fwd ? "forward" : "back"} ${d} rank${d > 1 ? "s" : ""} along ${f}${cap ? ", " + cap : ""}`);
+    return cmtT(`兵从${f}${fwd ? "向前" : "向后"}${d}格到${tt}${cap}`,
+      `The pawn steps ${fwd ? "forward" : "back"} ${d} rank${d > 1 ? "s" : ""} from ${f} to ${tt}${cap ? ", " + cap : ""}`);
+  }
+  if (t === "A" || t === "B") return cmtT(`${cmtName(p)}从${f}补到${tt}，护住${cmtZone(to)}`,
+    `The ${cmtName(p)} shifts from ${f} to ${tt}, guarding ${cmtZone(to)}`);
+  if (t === "K") {
+    if (r1 === r2) return cmtT(`${cmtName(p)}从${f}平到${tt}`, `The ${cmtName(p)} moves from ${f} to ${tt}`);
+    if (colOf(from) === colOf(to)) return cmtT(`${cmtName(p)}沿${f}${fwd ? "进" : "退"}${numStr(d, side)}格`, `The ${cmtName(p)} goes ${fwd ? "forward" : "back"} ${d} rank${d > 1 ? "s" : ""} along ${f}`);
+    return cmtT(`${cmtName(p)}从${f}${fwd ? "进" : "退"}${numStr(d, side)}格到${tt}`, `The ${cmtName(p)} goes ${fwd ? "forward" : "back"} ${d} rank${d > 1 ? "s" : ""} from ${f} to ${tt}`);
+  }
+  return cmtT(`${cmtName(p)}从${f}走到${tt}`, `The ${cmtName(p)} moves from ${f} to ${tt}`);
+}
+
+/* 吃子收益：是否有人能立即吃回、我方落点是否有保护、净赚/亏损多少 */
+function cmtCaptureNote(b0, b1, from, to, side, capP) {
+  const p = b0[from], enemy = other(side);
+  const cv = cmtVal(capP, to), pv = cmtVal(p, from);
+  const recaptors = cmtLegalAttackers(b1, to, enemy);
+  const guards = cmtDefenders(b1, to, side);
+  if (!recaptors.length) {
+    if (cv <= 2) {
+      return { text: cmtT(`对方没有子能立刻吃回，白赚一个${cmtName(capP)}`,
+                          `Nothing can recapture at once, so the ${cmtName(capP)} is simply won`), tag: "得子" };
+    }
+    return { text: cmtT(`对方没有子能立刻吃回，${cmtName(capP)}是实打实入账`,
+                        `Nothing can recapture at once, so the ${cmtName(capP)} is simply won`), tag: "得子" };
+  }
+  const rec = recaptors[0];
+  if (guards.length) {
+    const guard = guards[0], rv = cmtVal(rec.p, to), net = cv + rv - pv;
+    if (net >= 0.75) {
+      return { text: cmtT(`对方${cmtName(rec.p)}吃回后，我方${cmtName(guard.p)}还能吃回${cmtName(rec.p)}，连环兑子净赚约${net.toFixed(1)}兵`,
+                          `After the ${cmtName(rec.p)} recaptures, our ${cmtName(guard.p)} can take it back; the sequence wins about ${net.toFixed(1)} pawns`), tag: "得子" };
+    }
+    if (net <= -0.75) {
+      return { text: cmtT(`对方${cmtName(rec.p)}吃回后，我方${cmtName(guard.p)}虽能再吃，仍亏约${(-net).toFixed(1)}兵`,
+                          `Even though our ${cmtName(guard.p)} can recapture after the ${cmtName(rec.p)}, the sequence still loses about ${(-net).toFixed(1)} pawns`), tag: "兑子" };
+    }
+    return { text: cmtT(`双方${cmtName(p)}、${cmtName(capP)}、${cmtName(rec.p)}连环兑换，子力大致相当`,
+                        `The ${cmtName(p)}, ${cmtName(capP)} and ${cmtName(rec.p)} come off in a chain, leaving material roughly level`), tag: "兑子" };
+  }
+  const diff = cv - pv;
+  if (diff >= 1.5) {
+    return { text: cmtT(`对方${cmtName(rec.p)}虽能反吃，兑子后仍净赚约${diff.toFixed(1)}兵`,
+                        `The ${cmtName(rec.p)} can hit back, but the trade still wins about ${diff.toFixed(1)} pawns`), tag: "得子" };
+  }
+  if (diff <= -1.5) {
+    return { text: cmtT(`用${cmtName(p)}换${cmtName(capP)}，对方${cmtName(rec.p)}能反吃，子力上亏约${(-diff).toFixed(1)}兵，只能靠位置补偿`,
+                        `Giving the ${cmtName(p)} for the ${cmtName(capP)} loses about ${(-diff).toFixed(1)} pawns after the recapture, so activity must compensate`), tag: "兑子" };
+  }
+  return { text: cmtT(`与对方${cmtName(rec.p)}形成等价交换，局面更简明`,
+                      `It becomes an even trade with the ${cmtName(rec.p)}, simplifying the position`), tag: "兑子" };
+}
+
+/* 防守：走前被盯的重子是否脱身/被掩护；同时点出牵制关系 */
+function cmtDefenseNote(b0, b1, from, to, side) {
+  const enemy = other(side);
+  const before = cmtThreats(b0, enemy);
+  const afterSet = new Set(cmtThreats(b1, enemy).map(x => x.idx));
+  let rescued = null;
+  for (const x of before) {
+    if (cmtVal(x.p, x.idx) < 4) continue;
+    if (x.idx === from) {
+      if (!afterSet.has(to)) { rescued = x; break; }
+    } else if (b1[x.idx] === x.p && !afterSet.has(x.idx)) {
+      rescued = x; break;
+    }
+  }
+  if (rescued) {
+    const target = cmtFile(rescued.idx, side), fromLoc = cmtFile(rescued.from, enemy);
+    return { text: cmtT(`被对方${fromLoc}的${cmtName(rescued.attacker)}盯着的${cmtName(rescued.p)}（${target}）脱身，避免丢子`,
+                        `The ${cmtName(rescued.p)} on ${target} escapes the ${cmtName(rescued.attacker)} on ${fromLoc}, avoiding material loss`), tag: "防守" };
+  }
+  return null;
+}
+
+/* 进攻：只讲这手新产生/由这枚子产生的威胁，避免把旧威胁算到这手头上 */
+function cmtAttackNote(b0, b1, side, to) {
+  const enemy = other(side);
+  const before = new Set(cmtThreats(b0, side).map(x => x.idx));
+  const atk = cmtThreats(b1, side).filter(x => (x.from === to || !before.has(x.idx)) &&
+    x.idx !== to && cmtVal(x.p, x.idx) >= 4);
+  if (!atk.length) {
+    let pinned = null;
+    for (let i = 0; i < 90; i++) {
+      const q = b1[i];
+      if (!q || sideOf(q) !== enemy || cmtVal(q, i) < 4) continue;
+      if (cmtPinned(b1, i, enemy)) { pinned = { idx: i, p: q }; break; }
+    }
+    if (pinned) {
+      return { text: cmtT(`对方${cmtName(pinned.p)}被牵制在${cmtFile(pinned.idx, enemy)}，一时不敢轻动`,
+                          `The ${cmtName(pinned.p)} on ${cmtFile(pinned.idx, enemy)} is pinned and cannot move freely`), tag: "牵制" };
+    }
+    return null;
+  }
+  const top = atk[0];
+  const guards = cmtDefenders(b1, top.idx, enemy);
+  const loc = cmtFile(top.idx, enemy), fromLoc = cmtFile(top.from, side);
+  if (guards.length) {
+    return { text: cmtT(`这手后${fromLoc}的${cmtName(top.attacker)}盯住对方${loc}的${cmtName(top.p)}，但对方有${cmtName(guards[0].p)}保护，暂时只是牵制`,
+                        `After this move the ${cmtName(top.attacker)} on ${fromLoc} eyes the opponent's ${cmtName(top.p)} on ${loc}; the ${cmtName(guards[0].p)} defends it, so for now it is only a bind`), tag: "牵制" };
+  }
+  return { text: cmtT(`这手后${fromLoc}的${cmtName(top.attacker)}咬住对方${loc}的${cmtName(top.p)}，对方没有子保护，下一手就能直接吃`,
+                      `After this move the ${cmtName(top.attacker)} on ${fromLoc} attacks the opponent's ${cmtName(top.p)} on ${loc}, which is undefended and can be taken next move`), tag: "捉子" };
+}
+
+/* 位置：开放线、中线、过河、兵型、空头炮、帅门 */
+function cmtPositionNote(b0, b1, from, to, side, t) {
+  const notes = [];
+  const tc = colOf(to), tr = rowOf(to), fr = rowOf(from);
+  if (t === "R") {
+    let ownPawn = 0, enemyPawn = 0;
+    const blockers = [];
+    for (let r = 0; r < 10; r++) {
+      const j = idx(tc, r), q = b1[j];
+      if (!q || j === to) continue;
+      if (q.toUpperCase() === "P") (sideOf(q) === side ? ownPawn++ : enemyPawn++);
+      blockers.push(q);
+    }
+    if (ownPawn + enemyPawn === 0) {
+      if (!blockers.length) notes.push({ text: cmtT(`车占住${cmtFile(to, side)}这条开放线，车路直通对方底线`, `The rook takes the open ${cmtFile(to, side)}, with a clear road to the back rank`), tag: "控线" });
+      else if (sideOf(blockers[0]) === side) notes.push({ text: cmtT(`车占住${cmtFile(to, side)}这条开放线，但己方${cmtName(blockers[0])}还挡在线上`, `The rook takes the open ${cmtFile(to, side)}, though our own ${cmtName(blockers[0])} still blocks the file`), tag: "控线" });
+      else if (blockers[0].toUpperCase() === "K") notes.push({ text: cmtT(`车占住${cmtFile(to, side)}这条开放线，线上正对着对方将门`, `The rook takes the open ${cmtFile(to, side)}, looking straight at the enemy palace`), tag: "控线" });
+      else notes.push({ text: cmtT(`车占住${cmtFile(to, side)}这条开放线，线上还有对方${cmtName(blockers[0])}`, `The rook takes the open ${cmtFile(to, side)}, where the opponent's ${cmtName(blockers[0])} still stands`), tag: "控线" });
+    } else if (enemyPawn === 0) {
+      notes.push({ text: cmtT(`车压上半开放线，${cmtFile(to, side)}上没有己方兵挡路`, `The rook takes a half-open ${cmtFile(to, side)}, with no friendly pawn in the way`), tag: "控线" });
+    }
+  }
+  if (tc === 4 && colOf(from) !== 4 && ["R", "C", "N"].includes(t))
+    notes.push({ text: cmtT(`抢占${cmtFile(to, side)}中线，压住对方中路子力`, `It seizes the central ${cmtFile(to, side)} and restricts the opponent's central pieces`), tag: "控线" });
+  const crossed = side === RED ? tr >= 5 : tr <= 4;
+  const wasCrossed = side === RED ? fr >= 5 : fr <= 4;
+  if (!b0[to] && crossed && !wasCrossed && ["C", "N", "P"].includes(t)) {
+    const rankText = (side === RED ? tr === 9 : tr === 0)
+      ? cmtT("对方底线", "the opponent's back rank")
+      : cmtOwnRank(to, side);
+    notes.push({ text: cmtT(`这手过河压到${rankText}，扩大活动空间`, `It crosses the river to ${rankText}, gaining space`), tag: "过河" });
+  }
+  if (t === "P") {
+    const own = cmtPawnInfo(b1, side);
+    const passed = cmtPassedPawn(b1, to, side);
+    const adjPawn = dc => {
+      const q = b1[idx(tc + dc, tr)];
+      return q && q.toUpperCase() === "P" && sideOf(q) === side;
+    };
+    const adjacent = adjPawn(-1) || adjPawn(1);
+    if (passed) notes.push({ text: cmtT(`这兵前路没有对方兵阻拦，是个通路兵；己方还剩${own.total}兵、${own.crossed}兵过河`, `This pawn has no enemy pawn ahead, making it a passed pawn; you still have ${own.total} pawn${own.total === 1 ? "" : "s"}, ${own.crossed} across the river`), tag: "兵型" });
+    else if (crossed) notes.push({ text: cmtT(`兵过河后${adjacent ? "与邻兵并肩" : "成了孤兵，后续需要子力保护"}；己方还剩${own.total}兵`, `After crossing, the pawn is ${adjacent ? "connected to a neighbour" : "isolated and needs piece support"}; you still have ${own.total} pawns`), tag: "兵型" });
+  }
+  if (cmtEmptyCannon(b1, side, to, t))
+    notes.push({ text: cmtT(`对方中兵已不在，这门中炮压成空头炮，直指对方帅门`, `The opponent's central pawn is gone, so this central cannon becomes a hollow cannon aimed at the palace`), tag: "空头炮" });
+  if (cmtPinned(b0, from, side))
+    notes.push({ text: cmtT(`这手挪开了原本挡在帅前的${cmtName(b0[from])}，走完仍不能露帅`, `This move shifts the ${cmtName(b0[from])} that was shielding the king; the king must stay covered`), tag: "牵制" });
+  return notes;
+}
+
+/* 将军/应将军的具体说法：谁在将、对方还能吃回/垫子/移帅 */
+function cmtCheckNote(b1, side, checkerIdx) {
+  const enemy = other(side);
+  const replies = allLegalMoves(b1, enemy);
+  if (!replies.length) return { text: cmtT("一将到底，对方已经没有合法应手，直接成杀", "Check and mate — the opponent has no legal reply"), tag: "绝杀" };
+  const king = findKing(b1, enemy);
+  const kingName = enemy === RED ? "帅" : "将";
+  const canCap = replies.some(m => m.to === checkerIdx);
+  const canMoveKing = replies.some(m => m.from === king);
+  const canBlock = replies.some(m => m.from !== king && m.to !== checkerIdx);
+  const checker = checkerIdx >= 0 && b1[checkerIdx] ? cmtName(b1[checkerIdx]) : null;
+  let how = canCap ? cmtT("对方可以吃回将军的子", "the opponent can capture the checker")
+    : canBlock ? cmtT("对方只能用别的子垫住", "the opponent can only block")
+    : canMoveKing ? cmtT(`对方只能移${kingName}`, `the opponent must move the king`)
+    : cmtT("对方必须应将", "the opponent must answer");
+  const guard = cmtGuardCount(b1, enemy);
+  if (guard === 0) how += cmtT("；对方仕相已尽，九宫完全漏风", "; with no advisors or elephants left, the palace is wide open");
+  else if (guard === 1) how += cmtT("；对方只剩单仕/单相，九宫已经漏风", "; with only one advisor or elephant left, the palace is exposed");
+  const who = checker ? (CMT_EN ? `The ${checker}` : checker) : cmtT("这手", "This move");
+  return { text: cmtT(`${who}将军，${how}`, `${who} gives check: ${how}`), tag: "将军" };
+}
+function cmtTag(t) {
+  const en = { "得子": "Capture", "兑子": "Trade", "防守": "Defense", "捉子": "Threat",
+    "牵制": "Pin", "控线": "File control", "过河": "Cross river", "兵型": "Pawn structure",
+    "空头炮": "Hollow cannon", "将军": "Check", "绝杀": "Mate", "风险": "Risk",
+    "开局库": "Opening book", "王位": "King position", "解将": "Check reply",
+    "马后炮": "Horse-behind-cannon", "重炮": "Double cannon", "闷宫": "Smothered palace",
+    "双车错": "Double-rook net", "抽将": "Check with gain", "闪击": "Discovered check",
+    "捉双": "Double attack", "兑子得子": "Winning trade", "得子": "Free capture",
+    "无根子": "Loose piece" };
+  return CMT_EN ? (en[t] || t) : t;
+}
+
+function cmtPick(list) { return list[(comments.length + list.length) % list.length]; }
+
+/* 分层：开局讲阵型/出子效率，中局讲接触点，残局讲兵和王位 */
+function cmtPhaseNote(b0, b1, side, ply, phase, from, to, t) {
+  const no = Math.floor(ply / 2) + 1;
+  const p = b0[from];
+  const name = cmtName(p);
+  if (phase === "opening") {
+    const before = cmtDeveloped(b0, side), after = cmtDeveloped(b1, side);
+    if (after > before) {
+      const where = colOf(from) === colOf(to) ? cmtT(`沿${cmtFile(to, side)}推进`, `advancing on ${cmtFile(to, side)}`)
+                                              : cmtT(`先占${cmtFile(to, side)}`, `taking ${cmtFile(to, side)} first`);
+      return cmtT(cmtPick([
+        `开局第${no}回合，${name}离开原位，是${side === RED ? "红方" : "黑方"}第${after}个出动的大子，${where}`,
+        `开局第${no}回合，第${after}个大子出动：${name}${where}，阵型开始成形`,
+        `开局第${no}回合，${name}${where}，这是${side === RED ? "红方" : "黑方"}第${after}个离开原位的子`
+      ]), cmtPick([
+        `Opening move ${no}: the ${name} leaves home as ${side === RED ? "Red" : "Black"}'s ${after}${after === 1 ? "st" : after === 2 ? "nd" : after === 3 ? "rd" : "th"} developed major, ${where}`,
+        `Opening move ${no}: developed major number ${after} — the ${name} ${where}, and the formation starts to take shape`,
+        `Opening move ${no}: the ${name} ${where}; that is ${side === RED ? "Red" : "Black"}'s ${after}${after === 1 ? "st" : after === 2 ? "nd" : after === 3 ? "rd" : "th"} piece off its home square`
+      ]));
+    }
+    if (t === "P") return cmtT(`开局第${no}回合，${cmtFile(to, side)}的兵先活通，给${cmtZone(to)}的马和车让出通道`,
+      `Opening move ${no}: the pawn on ${cmtFile(to, side)} is advanced to open a road for the horse and rook on ${cmtZone(to)}`);
+    return cmtT(cmtPick([
+      `开局第${no}回合，${name}走到${cmtFile(to, side)}，把${cmtZone(to)}的联络先接上`,
+      `开局第${no}回合，阵型还在展开，这手先把${name}摆到${cmtFile(to, side)}的呼应点`,
+      `开局第${no}回合，${name}先占${cmtFile(to, side)}，为下一步的子力配合留位置`
+    ]), cmtPick([
+      `Opening move ${no}: the ${name} goes to ${cmtFile(to, side)}, connecting the pieces on ${cmtZone(to)}`,
+      `Opening move ${no}: development is still underway, so the ${name} takes the coordination point on ${cmtFile(to, side)}`,
+      `Opening move ${no}: the ${name} takes ${cmtFile(to, side)} first, leaving room for the next piece`
+    ]));
+  }
+  if (phase === "endgame") {
+    const own = cmtPawnInfo(b1, side), opp = cmtPawnInfo(b1, other(side));
+    const k = findKing(b1, side);
+    const kingName = side === RED ? "红帅" : "黑将";
+    const placement = cmtT(`${name}落到${cmtOwnRank(to, side)}的${cmtFile(to, side)}`,
+                           `the ${name} reaches ${cmtFile(to, side)} on its ${cmtOwnRank(to, side)}`);
+    return cmtT(cmtPick([
+      `残局，双方兵数${own.total}:${opp.total}，${kingName}在${cmtFile(k, side)}；${placement}，兵和王位比子力更值钱`,
+      `残局先看兵的通路和${kingName}的位置：${kingName}现在在${cmtFile(k, side)}，双方兵数${own.total}:${opp.total}；${placement}`,
+      `残局，${kingName}在${cmtFile(k, side)}，兵数${own.total}:${opp.total}；这手让${name}走到${cmtFile(to, side)}，先占住这条线`
+    ]), cmtPick([
+      `Endgame: pawns are ${own.total}:${opp.total} and the ${side === RED ? "red king" : "black king"} stands on ${cmtFile(k, side)}; ${placement}, where pawns and king position matter most`,
+      `Endgame: with pawns ${own.total}:${opp.total} and the king on ${cmtFile(k, side)}, ${placement} to fight for the pawn race`,
+      `Endgame: king on ${cmtFile(k, side)}, pawns ${own.total}:${opp.total}; the ${name} goes to ${cmtFile(to, side)} to contest the path`
+    ]));
+  }
+  let majors = 0;
+  for (const q of b1) if (q && ["R", "C", "N"].includes(q.toUpperCase())) majors++;
+  return cmtT(cmtPick([
+    `中局第${no}回合，双方还剩${majors}个大子；这手把${name}投到${cmtFile(to, side)}，争夺点转到${cmtZone(to)}`,
+    `中局第${no}回合，${majors}个大子还在，${name}压到${cmtFile(to, side)}，${cmtZone(to)}成了新的接触点`,
+    `中局第${no}回合，子力仍厚；${name}走到${cmtFile(to, side)}，把战线引向${cmtZone(to)}`
+  ]), cmtPick([
+    `Middlegame move ${no}: ${majors} major pieces remain; the ${name} is sent to ${cmtFile(to, side)}, shifting the fight to ${cmtZone(to)}`,
+    `Middlegame move ${no}: with ${majors} majors on, the ${name} presses to ${cmtFile(to, side)}, making ${cmtZone(to)} the new contact point`,
+    `Middlegame move ${no}: the pieces are still heavy; the ${name} goes to ${cmtFile(to, side)}, pulling the battle toward ${cmtZone(to)}`
+  ]));
+}
+
+/* 英文页用坐标着法，中文页继续用中文记谱，避免英文里混入中文数字 */
+function cmtMoveLabel(b, uci) {
+  if (!uci) return "";
+  if (CMT_EN) return uci.length === 4 ? uci.slice(0, 2) + "→" + uci.slice(2) : uci;
+  return cmtUciCn(b, uci) || uci;
+}
+
+/* 为什么选这手而不是别的候选：排序、分差、取舍 */
+function cmtCandidateNote(b0, side, to, movedUci, ctx) {
+  const cs = ctx.candidates;
+  if (!cs || cs.length < 2) return "";
+  const rank = cs.findIndex(c => c.uci === movedUci);
+  if (rank < 0) return "";
+  const first = cs[0], chosen = cs[rank];
+  const firstName = cmtMoveLabel(b0, first.uci) || cmtT("首选", "the top choice");
+  const chosenName = cmtMoveLabel(b0, movedUci);
+  if (ctx.book) {
+    return rank === 0
+      ? cmtT(cmtPick(["这是开局库当前最热的一手", "开局库里这手热度最高", "这是本局面开局库的首选热度着法"]),
+             cmtPick(["This is the hottest move in the opening book here", "This move tops the opening book's frequency list", "The book likes this move most in this position"]))
+      : cmtT(`开局库热度排第${rank + 1}，最热的是${firstName}`, `It ranks #${rank + 1} in the book; the hottest is ${firstName}`);
+  }
+  if (rank === 0) {
+    const second = cs[1], s2 = second.score || "";
+    if ((first.score || "").indexOf("mate ") === 0 && s2.indexOf("mate ") !== 0)
+      return cmtT("首选已经能算到绝杀，其他候选都差一截", "The top choice already forces mate; the alternatives are clearly worse");
+    const v1 = cmtEval(first.score), v2 = cmtEval(s2);
+    if (v1 != null && v2 != null && Math.abs(v1) < 99 && Math.abs(v2) < 99) {
+      const gap = v1 - v2;
+      if (gap >= 0.25) return cmtT(cmtPick([
+        `比次优的${cmtMoveLabel(b0, second.uci)}多${gap.toFixed(1)}兵，所以优先走这手`,
+        `次优${cmtMoveLabel(b0, second.uci)}要少${gap.toFixed(1)}兵，差距就在这里`,
+        `与次优${cmtMoveLabel(b0, second.uci)}拉开${gap.toFixed(1)}兵，选它更稳`
+      ]), cmtPick([
+        `It is ${gap.toFixed(1)} pawns better than the runner-up ${cmtMoveLabel(b0, second.uci)}, so it gets the nod`,
+        `The runner-up ${cmtMoveLabel(b0, second.uci)} is ${gap.toFixed(1)} pawns short; that is the whole gap`,
+        `It beats ${cmtMoveLabel(b0, second.uci)} by ${gap.toFixed(1)} pawns and is the safer pick`
+      ]));
+      if (gap < 0.15) return cmtT(`与次优${cmtMoveLabel(b0, second.uci)}几乎同分，选这手更多是看${cmtZone(to)}的阵型需要`,
+        `It is almost level with ${cmtMoveLabel(b0, second.uci)}, so the choice is mostly about the structure on ${cmtZone(to)}`);
+      return cmtT(`比次优的${cmtMoveLabel(b0, second.uci)}好${gap.toFixed(1)}兵`, `It is ${gap.toFixed(1)} pawns ahead of ${cmtMoveLabel(b0, second.uci)}`);
+    }
+    return "";
+  }
+  const v1 = cmtEval(first.score), v2 = cmtEval(chosen.score);
+  if (v1 != null && v2 != null && Math.abs(v1) < 99 && Math.abs(v2) < 99) {
+    const gap = v1 - v2;
+    if (gap >= 0.2) return cmtT(`引擎首选是${firstName}，比这手多${gap.toFixed(1)}兵；改走${chosenName}，是主动换一种取舍`,
+      `The engine prefers ${firstName} by ${gap.toFixed(1)} pawns; playing ${chosenName} is a deliberate trade-off`);
+    return cmtT(`与首选${firstName}分差不到0.2兵，改走这手是为了先占${cmtFile(to, side)}`,
+      `It is within 0.2 pawns of ${firstName}; this move is chosen to occupy ${cmtFile(to, side)} first`);
+  }
+  return cmtT(`引擎首选是${firstName}，这手排第${rank + 1}，属于有意的策略取舍`,
+    `The engine's top choice is ${firstName}; this move ranks #${rank + 1} as a deliberate strategic trade-off`);
+}
+
+/* 主变只取接下来 1-2 步，且从走完后的局面开始翻译 */
+function cmtPvNote(b0, b1, movedUci, ctx) {
+  const cand = ctx.candidates ? ctx.candidates.find(c => c.uci === movedUci) : null;
+  const pv = (cand && cand.pv) || ctx.pv;
+  if (!pv) return "";
+  const toks = pv.split(/\s+/).filter(x => /^[a-i]\d[a-i]\d$/.test(x));
+  if (!toks.length) return "";
+  const start = toks[0] === movedUci ? 1 : 0;
+  const rest = toks.slice(start, start + 2);
+  if (!rest.length) return "";
+  const line = CMT_EN
+    ? rest.map(x => x.slice(0, 2) + "→" + x.slice(2)).join(" ")
+    : cmtPvToCn(start ? b1 : b0, rest.join(" "), 2);
+  if (!line) return "";
+  return cmtT(cmtPick([`引擎主变接着是${line}`, `主变续着是${line}`, `预计后续会走${line}`]),
+    cmtPick([`The engine line continues ${line}`, `The main line runs ${line}`, `The expected continuation is ${line}`]));
+}
+
+/* 风险：走完后己方重子无根、正被对方盯着 */
+function cmtRiskNote(b1, side) {
+  const th = cmtThreats(b1, other(side));
+  if (!th.length) return "";
+  const top = th[0];
+  if (cmtVal(top.p, top.idx) < 4) return "";
+  if (cmtDefended(b1, top.idx, side)) return "";
+  return cmtT(`风险是${cmtFile(top.idx, side)}的${cmtName(top.p)}没有保护，对方${cmtName(top.attacker)}随时能吃`,
+    `The risk: the ${cmtName(top.p)} on ${cmtFile(top.idx, side)} is undefended and the ${cmtName(top.attacker)} can take it`);
 }
 
 /* 生成一手棋的解说：ctx 可带 score / pv / candidates / book / themeName / forced / pickedByUser */
+/* ================= 棋理 v1：可验证的战术识别 =================
+   所有规则只读 b0/b1（走子前后）与合法着法，不新增引擎搜索。
+   每个函数都基于具体子力、线路和将帅受攻关系，宁可少报，不凭印象报。 */
+function cmtBetween(a, b) {
+  const ar = rowOf(a), ac = colOf(a), br = rowOf(b), bc = colOf(b);
+  const out = [];
+  if (ar === br) {
+    for (let c = Math.min(ac, bc) + 1; c < Math.max(ac, bc); c++) out.push(idx(c, ar));
+  } else if (ac === bc) {
+    for (let r = Math.min(ar, br) + 1; r < Math.max(ar, br); r++) out.push(idx(ac, r));
+  }
+  return out;
+}
+
+function cmtKingNeighbors(b, k) {
+  const r = rowOf(k), c = colOf(k), out = [];
+  const rows = sideOf(b[k]) === RED ? [0, 2] : [7, 9];
+  for (const [dr, dc] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+    const nr = r + dr, nc = c + dc;
+    if (nr < rows[0] || nr > rows[1] || nc < 3 || nc > 5) continue;
+    out.push(idx(nc, nr));
+  }
+  return out;
+}
+
+/* 这手新产生的、或由这枚子直接产生的对方重子威胁 */
+function cmtNewAttacks(b0, b1, side, to) {
+  const enemy = other(side), ek = findKing(b1, enemy);
+  const before = new Set(cmtThreats(b0, side).map(x => x.idx));
+  return cmtThreats(b1, side).filter(x => x.idx !== ek && (x.from === to || !before.has(x.idx)) &&
+    cmtVal(x.p, x.idx) >= 4);
+}
+
+/* 吃子后的净子力收益：对方吃回、我方再吃回都算进去 */
+function cmtCaptureNet(b0, b1, from, to, side, capP) {
+  const p = b0[from], enemy = other(side);
+  const pv = cmtVal(p, from), cv = cmtVal(capP, to);
+  const rec = cmtLegalAttackers(b1, to, enemy);
+  if (!rec.length) return cv;
+  const guards = cmtDefenders(b1, to, side);
+  return guards.length ? cv + cmtVal(rec[0].p, to) - pv : cv - pv;
+}
+
+function cmtTactics(b0, b1, side, from, to, t, capP, isCheck, mate) {
+  const enemy = other(side), out = [];
+  const ek = findKing(b1, enemy);
+  const checkers = isCheck ? cmtLegalAttackers(b1, ek, side) : [];
+  const checker = checkers.length ? checkers[0] : null;
+  const checkerP = checker ? b1[checker.from] : null;
+  const between = checker ? cmtBetween(checker.from, ek) : [];
+  const betweenPieces = between.filter(i => b1[i]);
+  const screenIdx = betweenPieces.length === 1 ? betweenPieces[0] : -1;
+  const screenP = screenIdx >= 0 ? b1[screenIdx] : null;
+
+  // 马后炮 / 重炮：炮将军时，唯一的炮架分别是己方马 / 己方炮
+  if (isCheck && checkers.length === 1 && checkerP && checkerP.toUpperCase() === "C" &&
+      screenP && sideOf(screenP) === side) {
+    if (screenP.toUpperCase() === "N") {
+      out.push({ name: "马后炮", tag: "马后炮",
+        text: cmtT(`马后炮：${cmtName(checkerP)}借${cmtFile(screenIdx, side)}的马作炮架将军，马同时封住${cmtFile(ek, enemy)}的将门`,
+          `Horse-behind-cannon: the cannon uses the horse on ${cmtFile(screenIdx, side)} as a screen to check, while the horse covers the king's exits`) });
+    } else if (screenP.toUpperCase() === "C") {
+      out.push({ name: "重炮", tag: "重炮",
+        text: cmtT(`重炮：两门炮叠在${cmtFile(ek, enemy)}同一条线上，前炮作架、后炮将军，将门被压死`,
+          `Double cannon: both cannons line up on ${cmtFile(ek, enemy)}, the front one as a screen and the rear one giving check`) });
+    }
+  }
+
+  // 闷宫：炮将死，且将的九宫出口被对方自己的士象堵住
+  if (mate && checkers.length === 1 && checkerP && checkerP.toUpperCase() === "C") {
+    const blocked = cmtKingNeighbors(b1, ek).filter(i => b1[i] && sideOf(b1[i]) === enemy).length;
+    if (blocked >= 1) {
+      out.push({ name: "闷宫", tag: "闷宫",
+        text: cmtT(`闷宫：对方自己的士象堵住九宫，${cmtName(checkerP)}一将到底，将已无路可走`,
+          `Smothered palace: the defender's own advisors/elephants block the palace, and the cannon mates with no escape`) });
+    }
+  }
+
+  // 双车错：将死时两只车分别照将/封住将门
+  if (mate) {
+    const rooks = [];
+    for (let i = 0; i < 90; i++) if (b1[i] && sideOf(b1[i]) === side && b1[i].toUpperCase() === "R") rooks.push(i);
+    if (rooks.length >= 2) {
+      const squares = [ek].concat(cmtKingNeighbors(b1, ek));
+      const hitting = rooks.filter(r => squares.some(sq =>
+        cmtLegalAttackers(b1, sq, side).some(x => x.from === r)));
+      if (hitting.length >= 2) {
+        out.push({ name: "双车错", tag: "双车错",
+          text: cmtT(`双车错：两只车分占不同线路，一只照将、一只封住将门，形成交叉杀网`,
+            `Double-rook net: the two rooks work on different lines, one checking and the other covering the exits`) });
+      }
+    }
+  }
+
+  // 闪击：将军的子不是这手直接走的子，且这手原先确实挡在将军线路上，走开后闪出
+  const beforeLine = checker ? cmtBetween(checker.from, ek) : [];
+  if (isCheck && checker && checker.from !== to && beforeLine.includes(from)) {
+    out.push({ name: "闪击", tag: "闪击",
+      text: cmtT(`闪击：这手让开线路，${cmtFile(checker.from, side)}的${cmtName(checkerP)}闪出来将军`,
+        `Discovered check: this move clears the line, and the ${cmtName(checkerP)} on ${cmtFile(checker.from, side)} gives check`) });
+  }
+
+  // 抽将：将军同时新咬住一个无根/更高价值的目标，对方应将军后可能丢子
+  if (isCheck && !mate && checker) {
+    const atk = cmtNewAttacks(b0, b1, side, to);
+    const target = atk.find(x => {
+      const guards = cmtDefenders(b1, x.idx, enemy);
+      return !guards.length || cmtVal(x.p, x.idx) > cmtVal(checkerP, checker.from);
+    });
+    if (target) {
+      out.push({ name: "抽将", tag: "抽将",
+        text: cmtT(`抽将：${cmtName(checkerP)}将军的同时咬住${cmtFile(target.idx, enemy)}的${cmtName(target.p)}，对方应先应将，之后可能丢子`,
+          `Check with gain: while giving check, the ${cmtName(checkerP)} also hits the ${cmtName(target.p)} on ${cmtFile(target.idx, enemy)}, so the reply may lose material`) });
+    }
+  }
+
+  // 牵制：对方重子被钉住，挪开就会露将（用移除该子后重新做将帅受攻判定）
+  for (let i = 0; i < 90; i++) {
+    const q = b1[i];
+    if (!q || sideOf(q) !== enemy || q.toUpperCase() === "K" || cmtVal(q, i) < 4) continue;
+    if (cmtPinned(b1, i, enemy)) {
+      out.push({ name: "牵制", tag: "牵制",
+        text: cmtT(`牵制：对方${cmtName(q)}在${cmtFile(i, enemy)}被钉住，挪开就会露将，暂时不能轻动`,
+          `Pin: the ${cmtName(q)} on ${cmtFile(i, enemy)} is pinned; moving it would expose the king`) });
+      break;
+    }
+  }
+
+  // 捉双：这手新产生两个重子目标
+  const newAtk = cmtNewAttacks(b0, b1, side, to);
+  if (newAtk.length >= 2) {
+    const t1 = newAtk[0], t2 = newAtk[1];
+    out.push({ name: "捉双", tag: "捉双",
+      text: cmtT(`捉双：这手同时咬住${cmtFile(t1.idx, enemy)}的${cmtName(t1.p)}和${cmtFile(t2.idx, enemy)}的${cmtName(t2.p)}，对方只能先救一个`,
+        `Double attack: this move hits the ${cmtName(t1.p)} on ${cmtFile(t1.idx, enemy)} and the ${cmtName(t2.p)} on ${cmtFile(t2.idx, enemy)} at once`) });
+  }
+
+  // 兑子得子 / 得子：按实际能否吃回计算净收益
+  if (capP) {
+    const net = cmtCaptureNet(b0, b1, from, to, side, capP);
+    const rec = cmtLegalAttackers(b1, to, enemy);
+    if (net >= 0.75) {
+      const name = rec.length ? "兑子得子" : "得子";
+      out.push({ name, tag: name,
+        text: cmtT(`${rec.length ? "兑子得子" : "得子"}：这手吃${cmtName(capP)}后，${rec.length ? "兑子" : "白吃"}净赚约${net.toFixed(1)}兵`,
+          `${rec.length ? "Winning trade" : "Free capture"}: after taking the ${cmtName(capP)}, the line nets about ${net.toFixed(1)} pawns`) });
+    }
+  }
+
+  // 无根子被攻：这手新盯住一个没有合法保护的重子
+  if (!capP) {
+    const loose = newAtk.find(x => !cmtDefended(b1, x.idx, enemy));
+    if (loose) {
+      out.push({ name: "无根子被攻", tag: "无根子",
+        text: cmtT(`无根子：对方${cmtName(loose.p)}在${cmtFile(loose.idx, enemy)}没有保护，${cmtFile(loose.from, side)}的${cmtName(loose.attacker)}正盯着它`,
+          `Loose piece: the ${cmtName(loose.p)} on ${cmtFile(loose.idx, enemy)} is undefended and the ${cmtName(loose.attacker)} on ${cmtFile(loose.from, side)} is attacking it`) });
+    }
+  }
+
+  // 绝杀/将军也纳入统一识别结果（文字由 cmtCheckNote 负责，避免重复）
+  if (mate) out.push({ name: "绝杀", tag: "绝杀", text: "" });
+  else if (isCheck) out.push({ name: "将军", tag: "将军", text: "" });
+
+  return out;
+}
+
+/* 生成一手棋的解说：动作 → 直接目的 → 战术/威胁 → 主变与取舍 → 风险。
+   ctx 可带 score / pv / candidates / book / themeName / forced / pickedByUser。 */
+/* 生成一手棋的解说：动作 → 直接目的 → 战术/威胁 → 主变与取舍 → 风险。
+   ctx 可带 score / pv / candidates / book / themeName / forced / pickedByUser。 */
+/* 生成一手棋的解说：动作 → 直接目的 → 战术/威胁 → 主变与取舍 → 风险。
+   ctx 可带 score / pv / candidates / book / themeName / forced / pickedByUser。 */
 function describeMove(b0, from, to, side, ctx) {
   ctx = ctx || {};
   const p = b0[from], capP = b0[to];
@@ -1348,143 +2028,95 @@ function describeMove(b0, from, to, side, ctx) {
   const isCheck = kingAttacked(b1, enemy);
   const wasCheck = kingAttacked(b0, side);
   const mate = isCheck && allLegalMoves(b1, enemy).length === 0;
-  const lead = [], parts = [], tags = [];
+  const phase = cmtPhase(b1, moveList.length);
+  if (ctx.book && phase !== "opening") ctx = { ...ctx, book: false };
   const evalV = cmtEval(ctx.score);
+  const notes = [];
+  let tags = [];
 
-  if (ctx.pickedByUser) lead.push("你从候选里改选了这手");
-  if (ctx.book) lead.push("职业开局库的高频着法，按职业实战出现频率挑选");
-  if (ctx.forced) lead.push(`这是「${ctx.themeName || "所选套路"}」的招牌首着，先把布局骨架摆出来`);
-  else if (ctx.themeName) lead.push(`按「${ctx.themeName}」套路选出的应手`);
+  if (wasCheck && !mate) notes.push(t === "K"
+    ? cmtT(`先把${cmtName(p)}移开，解除将军`, `First the ${cmtName(p)} steps aside to answer the check`)
+    : cmtT("先用这手挡/解将军", "This move first blocks or answers the check"));
+  notes.push(cmtAction(b0, from, to, side, t));
+  if (ctx.pickedByUser) notes.push(cmtT("你从候选里改选了这手", "You switched to this candidate"));
+  if (ctx.book) notes.push(cmtT("职业开局库的高频着法，按实战出现频率挑选", "A frequent professional-book move, chosen by practical frequency"));
+  if (ctx.forced) notes.push(cmtT(`这是「${ctx.themeName || "所选套路"}」的招牌首着，先把布局骨架摆出来`, `This is the signature first move of the “${ctx.themeName || "selected"}” system, setting the skeleton first`));
+  else if (ctx.themeName) notes.push(cmtT(`按「${ctx.themeName}」套路选出的应手`, `Chosen inside the “${ctx.themeName}” system`));
+  if (ctx.book) tags.push("开局库");
+  if (t === "P") tags.push("兵型");
+  if (t === "K") tags.push("王位");
+  if (wasCheck) tags.push("解将");
 
+  let purposeTag = "";
   if (mate) {
-    parts.push("一将到底，对方已经没有合法应手，直接成杀");
-    tags.push("绝杀");
+    const m = cmtCheckNote(b1, side, -1);
+    notes.push(m.text); purposeTag = m.tag; tags.push("绝杀");
   } else if (isCheck) {
-    parts.push("将军，逼对方先应将，抢到下一手的主动权");
-    tags.push("将军");
+    const ek = findKing(b1, enemy);
+    const atk = cmtLegalAttackers(b1, ek, side);
+    const m = cmtCheckNote(b1, side, atk.length ? atk[0].from : -1);
+    notes.push(m.text); purposeTag = m.tag; tags.push("将军");
   }
-  if (wasCheck && !mate) { parts.unshift("先化解将军"); tags.unshift("解将"); }
 
   if (capP) {
-    const cv = cmtVal(capP, to), pv = cmtVal(p, from);
-    const exposed = cmtThreats(b1, enemy).some(x => x.idx === to);
-    if (!exposed) {
-      if (cv >= 3) {
-        parts.push(`吃掉对方${cmtName(capP)}，净赚约 ${cv.toFixed(1)} 兵`);
-        tags.push("得子");
-      } else {
-        parts.push(`吃掉落单的${cmtName(capP)}，先取实利`);
-        tags.push("得子");
-      }
-    } else {
-      const diff = cv - pv;
-      if (diff >= 2) {
-        parts.push(`吃掉对方${cmtName(capP)}，对方虽能反吃${cmtName(p)}，兑子后仍净赚约 ${diff.toFixed(1)} 兵`);
-        tags.push("得子");
-      } else if (diff <= -2) {
-        parts.push(`用${cmtName(p)}换对方${cmtName(capP)}，子力上略亏，靠位置与先手补偿`);
-        tags.push("兑子");
-      } else {
-        parts.push(`兑掉对方${cmtName(capP)}，双方子力相当，局面更简明`);
-        tags.push("兑子");
-      }
-    }
+    const c = cmtCaptureNote(b0, b1, from, to, side, capP);
+    notes.push(c.text); purposeTag = purposeTag || c.tag; tags.push(c.tag);
+  } else {
+    const d = cmtDefenseNote(b0, b1, from, to, side);
+    if (d) { notes.push(d.text); purposeTag = purposeTag || d.tag; tags.push(d.tag); }
   }
 
-  // 防守：走子前被对方盯着的重子，走完后脱身/被掩护
-  if (!wasCheck) {
-    const beforeThreats = cmtThreats(b0, enemy);
-    const afterSet = new Set(cmtThreats(b1, enemy).map(x => x.idx));
-    let rescued = null;
-    for (const x of beforeThreats) {
-      if (cmtVal(x.p, x.idx) < 4) continue;
-      if (x.idx === from) {
-        if (!afterSet.has(to)) { rescued = x; break; }          // 受攻的子自己走开
-      } else if (b1[x.idx] === x.p && !afterSet.has(x.idx)) {
-        rescued = x; break;                                     // 用别的子掩护/挡线
-      }
-    }
-    if (rescued) {
-      parts.push(`被${cmtName(rescued.attacker)}盯着的${cmtName(rescued.p)}脱身，避免丢子`);
-      tags.push("防守");
-    }
+  // 战术识别：只把可验证的战术写进解说，最多两条，避免标签堆砌
+  const tactics = cmtTactics(b0, b1, side, from, to, t, capP, isCheck, mate);
+  let tacticCount = 0;
+  for (const x of tactics) {
+    if (tacticCount >= 2) break;
+    if (tags.includes(x.tag)) continue;
+    // 吃子收益已由 cmtCaptureNote 讲清，战术只保留标签，避免同义重复
+    if (capP && (x.name === "兑子得子" || x.name === "得子")) { tags.push(x.tag); continue; }
+    notes.push(x.text); tags.push(x.tag);
+    if (!purposeTag) purposeTag = x.tag;
+    tacticCount++;
+  }
+  const attackTactic = tactics.some(x => ["捉双", "无根子被攻", "牵制", "抽将", "闪击",
+    "马后炮", "重炮", "闷宫", "双车错"].includes(x.name));
+  if (tactics.some(x => x.name === "兑子得子" || x.name === "得子"))
+    tags = tags.filter(t => t !== "得子" && t !== "兑子");
+  if (!capP && !attackTactic) {
+    const a = cmtAttackNote(b0, b1, side, to);
+    if (a) { notes.push(a.text); if (!purposeTag) purposeTag = a.tag; tags.push(a.tag); }
   }
 
-  // 进攻：这手之后盯上的对方棋子
-  const atk = cmtThreats(b1, side).filter(x => x.idx !== to && cmtVal(x.p, x.idx) >= 2);
-  if (atk.length) {
-    const top = atk[0];
-    const gain = cmtVal(top.p, top.idx) - cmtVal(top.attacker, top.from);
-    if (gain >= 2) {
-      parts.push(`反手捉住对方${cmtName(top.p)}，形成得子威胁`);
-      tags.push("捉子");
-    } else if (cmtVal(top.p, top.idx) >= 4) {
-      parts.push(`继续盯着对方${cmtName(top.p)}`);
-      tags.push("捉子");
-    }
-    if (atk.length > 1 && cmtVal(atk[1].p, atk[1].idx) >= 4)
-      parts.push(`同时威胁${cmtName(atk[1].p)}`);
-  }
+  const pos = cmtPositionNote(b0, b1, from, to, side, t);
+  pos.slice(0, 1).forEach(x => { notes.push(x.text); tags.push(x.tag); if (!purposeTag) purposeTag = x.tag; });
+  if (notes.length <= 4) notes.push(cmtPhaseNote(b0, b1, side, moveList.length, phase, from, to, t));
+  tags.unshift(cmtPhaseName(phase));
 
-  // 位置：开放线、过河、中路要道、开局出子
-  const tc = colOf(to), tr = rowOf(to), fr = rowOf(from);
-  const crossed = side === RED ? tr >= 5 : tr <= 4;
-  const wasCrossed = side === RED ? fr >= 5 : fr <= 4;
-  if (t === "R") {
-    let open = true;
-    for (let r = 0; r < 10; r++) {
-      const q = b1[idx(tc, r)];
-      if (q && q.toUpperCase() === "P") { open = false; break; }
-    }
-    if (open) { parts.push("占住开放线，车路直通要道"); tags.push("控线"); }
-  }
-  if (!capP && crossed && !wasCrossed && ["R", "C", "N", "P"].includes(t)) {
-    parts.push("过河压上，扩大活动空间");
-    tags.push("过河");
-  }
-  if (tc === 4 && colOf(from) !== 4 && ["R", "C", "N"].includes(t)) {
-    parts.push("抢占中路要道，压住对方的活动空间");
-    tags.push("控要道");
-  }
-  if (moveList.length < BOOK_PLIES && !importedGame && ["R", "C", "N"].includes(t) &&
-      (side === RED ? fr <= 2 : fr >= 7)) {
-    parts.push("出子争先，尽快完成部署");
-    tags.push("开局");
-  }
-
-  // 候选对比：用了 MultiPV 的排序与分差
   const movedUci = uciOf(from, to);
-  if (ctx.candidates && ctx.candidates.length > 1) {
-    const rank = ctx.candidates.findIndex(c => c.uci === movedUci);
-    if (rank > 0) {
-      const firstCn = cmtUciCn(b0, ctx.candidates[0].uci);
-      if (ctx.book) parts.push(`在职业实战热门度里排第 ${rank + 1}（最热是${firstCn}）`);
-      else parts.push(`引擎 MultiPV 里排第 ${rank + 1}（首选${firstCn}），这是套路/策略取舍`);
-    } else if (rank === 0 && !ctx.book) {
-      const s1 = ctx.candidates[0].score || "", s2 = ctx.candidates[1].score || "";
-      const v1 = cmtEval(s1), v2 = cmtEval(s2);
-      if (s1.indexOf("mate ") === 0 && s2.indexOf("mate ") !== 0)
-        parts.push("首选已经能算出绝杀，其他候选都明显不如");
-      else if (v1 != null && v2 != null && v1 < 99 && v2 > -99 && v1 - v2 >= 0.25)
-        parts.push(`比次优着法多出约 ${(v1 - v2).toFixed(1)} 兵优势`);
-    }
+  const why = cmtCandidateNote(b0, side, to, movedUci, ctx);
+  const pv = cmtPvNote(b0, b1, movedUci, ctx);
+  if (why && pv) notes.push(why + cmtT("；", ". ") + pv);
+  else if (why) notes.push(why);
+  else if (pv) notes.push(pv);
+  if (!isCheck && !mate && !capP && notes.length < 6) {
+    const risk = cmtRiskNote(b1, side);
+    if (risk) notes.push(risk);
   }
 
-  // 主变优先用“这手棋所在的 MultiPV 线路”，套路着法才有准确续着
-  const chosenCand = ctx.candidates ? ctx.candidates.find(c => c.uci === movedUci) : null;
-  const planPv = (chosenCand && chosenCand.pv) || ctx.pv;
-  if (planPv && (planPv.match(/\b[a-i]\d[a-i]\d\b/g) || []).length >= 2) {
-    const plan = cmtPvToCn(b0, planPv, 5);
-    if (plan) parts.push(`引擎主变：${plan}`);
+  const prev = comments[comments.length - 1];
+  const prevTags = prev ? prev.tags || [] : [];
+  let outTags = [...new Set(tags.map(cmtTag))].filter(x => !prevTags.includes(x)).slice(0, 3);
+  if (!outTags.length && purposeTag) {
+    const fallback = cmtTag(purposeTag);
+    if (!prevTags.includes(fallback)) outTags = [fallback];
   }
-
-  const all = lead.concat(parts);
-  if (!all.length) all.push(cmtQuiet(p));
-  return {
-    text: all.join("；") + "。",
-    tags: [...new Set(tags)].slice(0, 3),
-    eval: evalV
-  };
+  let finalNotes = notes.filter(Boolean);
+  if (finalNotes.length < 3) {
+    finalNotes.push(cmtT(`这手暂时没有直接吃子或将军，先把${cmtName(p)}放在${cmtFile(to, side)}，保留子力弹性`,
+      `There is no immediate capture or check here; the ${cmtName(p)} settles on ${cmtFile(to, side)} to keep the pieces flexible`));
+  }
+  return { text: finalNotes.slice(0, 6).join(cmtT("。", ". ")) + cmtT("。", "."),
+           tags: outTags, eval: evalV };
 }
 
 function addComment(e) {
@@ -1867,10 +2499,16 @@ function drawBoardBase() {
 }
 
 function drawLastMove() {
-  if (!moveList.length) return;
-  const ply = reviewPly === null ? moveList.length : reviewPly;   // 回看时标出被回看的那一手
-  if (ply <= 0) return;
-  const m = moveList[ply - 1];
+  let m;
+  if (previewActive) {
+    if (previewIdx <= 0) return;
+    m = previewMoves[previewIdx - 1];       // 预演：高亮当前演示的这一步
+  } else {
+    if (!moveList.length) return;
+    const ply = reviewPly === null ? moveList.length : reviewPly;   // 回看时标出被回看的那一手
+    if (ply <= 0) return;
+    m = moveList[ply - 1];
+  }
   const g = el("g", { class:"mvfx" });
   const x1 = px(colOf(m.from)), y1 = py(rowOf(m.from));
   const x2 = px(colOf(m.to)), y2 = py(rowOf(m.to));
@@ -1898,7 +2536,7 @@ function drawLastMove() {
       fill:color, opacity:.92 }));
   }
   // 着法文字标签：单独成组，最后再叠到所有棋子之上，避免被棋子盖住
-  const label = m.cn;
+  const label = previewActive ? cmtT("预演·", "Preview · ") + m.label : m.cn;
   const bw = Math.max(46, label.length * 15 + 14), bh = 22;
   let bx = x2 - bw / 2, by = y2 + R + 6;
   if (by + bh > 616) by = y2 - R - 6 - bh;
@@ -1920,7 +2558,7 @@ function drawLastMove() {
 function drawPieces() {
   [...svg.querySelectorAll(".pc,.hint,.sel,.mvfx,.mvlabel,.chkpulse,.chkspin,.chksoft,.fxtra")].forEach(n => n.remove());
   drawLastMove();
-  const live = reviewPly === null;
+  const live = reviewPly === null && !previewActive;   // 预演/回看时隐藏可走点与将军脉冲
   const bd = viewBoard();
   for (let i = 0; i < 90; i++) {
     const p = bd[i];
@@ -2001,7 +2639,7 @@ function playSlideFx(a) {
   const dx = px(colOf(a.from)) - px(colOf(a.to));
   const dy = py(rowOf(a.from)) - py(rowOf(a.to));
   if (a.capP) shatterFx(a.to, a.capP);
-  const landRed = isRed(board[a.to]);
+  const landRed = isRed(viewBoard()[a.to]);
   if (FX_LEVEL !== "off") {
     const delay = FX_LEVEL === "low" ? 140 : 210;
     setTimeout(() => rippleFx(a.to, landRed), delay);
@@ -2363,6 +3001,7 @@ function stopThinking() {
 
 /* ================= 交互 ================= */
 svg.addEventListener("click", ev => {
+  if (previewActive || previewBusy) { previewCancel(); return; }   // 预演中：点棋盘先还原，不落子
   if (reviewPly !== null) { exitReview(); return; }   // 回看中：点棋盘即回到当前
   if (setupMode || analyzing || !board.length || thinking || gameOver) return;
   if (turn !== humanSide) return;
@@ -2389,6 +3028,7 @@ function uciOf(from, to) {
 }
 
 function doHumanMove(from, to) {
+  if (previewActive || previewBusy) return;   // 预演期间禁止走子
   if (analyzing) return;   // 分析期间锁定落子，避免分析结果落到另一盘棋上
   if (turn !== humanSide) return;                        // 不是你的回合，一律拒绝
   // 防线：非法着法（走错方/不合法）绝不发引擎——Pikafish 收到非法着会直接退出
@@ -2537,6 +3177,7 @@ function renderCandidates(cands, played, bookMode) {
 
 /* 点击候选 → 撤掉 AI 刚走的那手，改走所选候选（仅当 AI 一手是最新着时有效） */
 function pickCandidate(uci) {
+  if (previewActive || previewBusy) return;   // 预演期间禁止改走候选
   if (!lastAI || thinking || analyzing) return;
   if (moveList.length !== lastAI.ply || !moveList.length ||
       !moveList[moveList.length - 1].byAI) return;
@@ -2591,6 +3232,7 @@ function pickCandidate(uci) {
 }
 
 async function aiMove() {
+  if (previewActive || previewBusy) return;   // 预演期间绝不落子
   reviewPly = null;
   thinking = true;
   document.body.dataset.thinking = "1";
@@ -2737,6 +3379,7 @@ async function aiMove() {
 }
 
 async function analyzeNow() {
+  if (previewActive || previewBusy) previewCancel();   // 预演中分析：先还原再分析
   if (thinking || analyzing || setupMode || !board.length) return;
   reviewPly = null;
   analyzing = true;
@@ -2785,8 +3428,213 @@ async function analyzeNow() {
   }
 }
 
+/* ================= AI 预演（只演主变，不真正落子） ================= */
+function previewMoveLabel(b, from, to, uci) {
+  return CMT_EN ? uci.slice(0, 2) + "→" + uci.slice(2) : moveToCN(b, from, to);
+}
+function previewSideName(side) {
+  return CMT_EN ? (side === RED ? "Red" : "Black") : (side === RED ? "红方" : "黑方");
+}
+
+/* 演示前的完整界面快照：局面、选择、状态栏、评分/主变面板、按钮与旁白 */
+function previewSnapshot() {
+  const g = id => document.getElementById(id);
+  const dis = {};
+  ["newgame", "undo", "analyze", "opensetup", "stop", "previewBtn", "previewSteps"]
+    .forEach(id => { const e = g(id); if (e) dis[id] = e.disabled; });
+  return {
+    board: board.slice(), turn, selected, legal: legal.slice(), gameOver,
+    lastAI, reviewPly,
+    status: g("status").innerHTML,
+    lastHint: g("lasthint").textContent,
+    score: g("score").textContent, scoreColor: g("score").style.color,
+    fill: g("evalfill").style.width,
+    evalnote: g("evalnote").textContent,
+    meta: g("meta").textContent,
+    pvs: g("pvs").innerHTML,
+    disabled: dis,
+    btnText: g("previewBtn").textContent,
+    lineHidden: g("previewLine").hidden,
+    lineText: g("previewLine").textContent
+  };
+}
+
+function previewRestore(snap) {
+  if (!snap) return;
+  board = snap.board.slice();
+  turn = snap.turn;
+  selected = snap.selected;
+  legal = snap.legal.slice();
+  gameOver = snap.gameOver;
+  lastAI = snap.lastAI;
+  reviewPly = snap.reviewPly;
+  pendingAnim = null;
+  const g = id => document.getElementById(id);
+  g("status").innerHTML = snap.status;
+  g("lasthint").textContent = snap.lastHint;
+  g("score").textContent = snap.score;
+  g("score").style.color = snap.scoreColor;
+  g("evalfill").style.width = snap.fill;
+  g("evalnote").textContent = snap.evalnote;
+  g("meta").textContent = snap.meta;
+  // 主变面板正常演示期间不会变；只有确实被改写时才重建，避免丢掉候选着法的点击绑定
+  if (g("pvs").innerHTML !== snap.pvs) {
+    g("pvs").innerHTML = snap.pvs;
+    if (lastAI && lastAI.cands) {
+      g("pvs").querySelectorAll(".cand").forEach(el => {
+        el.onclick = () => pickCandidate(el.dataset.uci);
+      });
+    }
+  }
+  for (const id in snap.disabled) { const e = g(id); if (e) e.disabled = snap.disabled[id]; }
+  g("previewBtn").textContent = snap.btnText;
+  g("previewLine").hidden = snap.lineHidden;
+  g("previewLine").textContent = snap.lineText;
+  render();
+}
+
+function previewSetBusy(on) {
+  const g = id => document.getElementById(id);
+  ["newgame", "undo", "analyze", "opensetup", "stop", "previewSteps"]
+    .forEach(id => { const e = g(id); if (e) e.disabled = on; });
+  g("previewBtn").textContent = on ? cmtT("取消预演", "Cancel preview")
+                                   : cmtT("AI 预演", "AI preview");
+}
+
+/* 取消/结束预演：清定时器、作废在途分析，并把界面逐字段还原 */
+function previewCancel(msg) {
+  previewToken++;
+  const wasBusy = previewBusy;
+  if (previewTimer) { clearTimeout(previewTimer); previewTimer = null; }
+  previewActive = false;
+  previewBusy = false;
+  previewMoves = []; previewBoards = []; previewTurns = [];
+  previewIdx = 0; previewBoard = null; previewTurn = RED;
+  if (wasBusy) {
+    fetch("/stop", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })
+      .catch(() => {});
+  }
+  const snap = previewSnap;
+  previewSnap = null;
+  if (snap) previewRestore(snap);
+  if (msg) setStatus(msg);
+}
+
+function previewPlay() {
+  if (!previewActive) return;
+  previewIdx++;
+  const st = previewMoves[previewIdx - 1];
+  previewBoard = previewBoards[previewIdx];
+  previewTurn = previewTurns[previewIdx];
+  pendingAnim = { from: st.from, to: st.to, capP: st.capP };   // 复用落子滑行动画
+  render();
+  playMoveSound(true, !!st.capP);
+  const capNote = st.capP
+    ? cmtT(`，吃${cmtName(st.capP)}`, `, capturing the ${cmtName(st.capP)}`)
+    : "";
+  document.getElementById("previewLine").textContent =
+    cmtT(`AI 预想：第 ${previewIdx} 步 ${previewSideName(st.side)} ${st.label}${capNote}`,
+         `AI expects: move ${previewIdx}, ${previewSideName(st.side)} ${st.label}${capNote}`);
+  const last = previewIdx >= previewMoves.length;
+  setStatus(cmtT(`AI 预演：第 ${previewIdx}/${previewMoves.length} 步${last ? " · 演示结束，正在还原…" : ""}`,
+                 `AI preview: move ${previewIdx}/${previewMoves.length}${last ? " · finished, restoring…" : ""}`));
+  if (last) {
+    previewTimer = setTimeout(() => {
+      previewCancel(cmtT("预演结束，已恢复到演示前的局面",
+                         "Preview finished; the previous position was restored."));
+    }, 1000);
+  } else {
+    previewTimer = setTimeout(previewPlay, PREVIEW_STEP_MS);
+  }
+}
+
+async function startPreview() {
+  if (previewBusy) { previewCancel(cmtT("已取消预演", "Preview cancelled.")); return; }
+  if (previewActive) {
+    previewCancel(cmtT("预演已取消，已恢复到演示前的局面",
+                       "Preview cancelled; the previous position was restored."));
+    return;
+  }
+  if (setupMode || thinking || analyzing || !board.length || gameOver) {
+    setStatus(cmtT("现在无法预演：请等对局稳定且未结束时再试",
+                   "Preview is unavailable right now; wait until the game is idle and still in play."), "em");
+    return;
+  }
+  if (reviewPly !== null) exitReview();
+  const want = +document.getElementById("previewSteps").value;
+  const tok = ++previewToken;
+  previewSnap = previewSnapshot();
+  previewBusy = true;
+  previewSetBusy(true);
+  const line = document.getElementById("previewLine");
+  line.hidden = false;
+  line.textContent = cmtT(`AI 预演：正在分析当前局面，选取 ${want} 步主变…`,
+                           `AI preview: analysing the position for a ${want}-move line…`);
+  setStatus(cmtT("AI 预演：引擎分析中…", "AI preview: engine is analysing…"));
+  try {
+    const res = await fetch("/analyze", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ moves: moveList.map(m => m.uci), movetime: 1600,
+                             level: +document.getElementById("level").value,
+                             fen: importedGame ? baseFen : null })
+    }).then(r => r.json());
+    if (tok !== previewToken) return;
+    if (!res.ok) throw new Error(res.error || cmtT("引擎没有返回结果", "the engine returned no result"));
+    const pv = (res.lines && res.lines[0] && res.lines[0].pv) || res.pv || "";
+    const toks = pv.split(/\s+/).filter(t => /^[a-i][0-9][a-i][0-9]$/.test(t));
+    if (toks.length < want) {
+      throw new Error(cmtT(`主变只给出 ${toks.length} 步，不足 ${want} 步`,
+                           `the main line has only ${toks.length} move(s), fewer than ${want}`));
+    }
+    const steps = [], boards = [board.slice()], turns = [turn];
+    let b = board.slice(), side = turn;
+    for (let k = 0; k < want; k++) {
+      const u = toks[k];
+      const from = idx(FILES.indexOf(u[0]), +u[1]);
+      const to = idx(FILES.indexOf(u[2]), +u[3]);
+      const p = b[from];
+      if (!p || sideOf(p) !== side || !legalMovesFrom(b, from, side).some(m => m.to === to)) {
+        throw new Error(cmtT("主变与当前规则不一致，无法演示",
+                             "the main line is inconsistent with the rules"));
+      }
+      const capP = b[to] || null;
+      steps.push({ from, to, uci: u, cn: moveToCN(b, from, to),
+                   label: previewMoveLabel(b, from, to, u), capP, side, byAI: true });
+      b = applyMove(b, from, to);
+      side = other(side);
+      boards.push(b.slice()); turns.push(side);
+    }
+    if (tok !== previewToken) return;
+    previewMoves = steps;
+    previewBoards = boards;
+    previewTurns = turns;
+    previewIdx = 0;
+    previewBoard = board.slice();
+    previewTurn = turn;
+    previewActive = true;
+    previewBusy = false;
+    previewSetBusy(false);
+    document.getElementById("previewBtn").textContent = cmtT("取消预演", "Cancel preview");
+    document.getElementById("previewSteps").disabled = true;
+    setStatus(cmtT("AI 预演中…（点「取消预演」可随时还原）",
+                   "AI preview running… (click Cancel preview to restore)"));
+    previewPlay();
+  } catch (e) {
+    if (tok !== previewToken) return;
+    previewBusy = false;
+    previewActive = false;
+    const snap = previewSnap;
+    previewSnap = null;
+    if (snap) previewRestore(snap);
+    setStatus(cmtT(`AI 预演失败：${e.message}；已保持演示前的局面`,
+                   `AI preview failed: ${e.message}. The previous position was left unchanged.`), "em");
+  }
+}
+
 /* ================= 按钮 ================= */
 document.getElementById("newgame").onclick = () => {
+  if (previewActive || previewBusy) previewCancel();   // 预演中开新局：先完整还原再开局
   abortSearch();                               // 作废在途请求并让引擎停止搜索
   if (setupMode) closeSetup(true);             // 摆谱模式直接退出，不恢复旧局面
   importedGame = false;
@@ -2809,6 +3657,7 @@ document.getElementById("newgame").onclick = () => {
 };
 
 document.getElementById("undo").onclick = () => {
+  if (previewActive || previewBusy) previewCancel();   // 预演中悔棋：先还原再按正常悔棋处理
   // 终局后也允许悔棋：撤销最后一手并把 gameOver 复位，否则棋盘锁死
   if (setupMode || thinking || analyzing || moveList.length === 0) return;
   aiToken++;                                 // 局面对不上之前发起的搜索，一律作废
@@ -2839,6 +3688,10 @@ document.getElementById("undo").onclick = () => {
 
 document.getElementById("analyze").onclick = analyzeNow;
 document.getElementById("stop").onclick = stopThinking;
+document.getElementById("previewBtn").onclick = startPreview;
+document.getElementById("previewSteps").onchange = () => {
+  if (previewActive || previewBusy) previewCancel();   // 演示中改步数：先还原，下次点击按新步数预演
+};
 
 /* ---------- 棋谱导出 ---------- */
 function exportMoves() {
@@ -2862,6 +3715,7 @@ document.getElementById("exportMoves").onclick = exportMoves;
 
 /* 棋谱点击回看 */
 document.getElementById("moves").onclick = e => {
+  if (previewActive || previewBusy) { previewCancel(); return; }   // 预演中回看：先还原
   const mv = e.target.closest(".mv");
   if (!mv) return;
   const ply = +mv.dataset.ply;
@@ -2872,6 +3726,7 @@ document.getElementById("moves").onclick = e => {
 document.getElementById("reviewExit").onclick = exitReview;
 document.addEventListener("keydown", e => {
   if (e.key !== "Escape") return;
+  if (previewActive || previewBusy) { previewCancel(); return; }
   if (reviewPly !== null) { exitReview(); return; }
   if (setupMode) closeSetup();
 });
@@ -3137,7 +3992,10 @@ function enterSetupMode() {
   setStatus("摆谱模式：点工具栏选棋子 → 点格放置；右键空格=放子；右键棋子=删除；拖动=移动。完成后点「开始对弈」");
 }
 
-document.getElementById("opensetup").onclick = () => { if (setupMode) return; openSetup(); enterSetupMode(); };
+document.getElementById("opensetup").onclick = () => {
+  if (previewActive || previewBusy) previewCancel();   // 预演中摆谱：先还原再取快照
+  if (setupMode) return; openSetup(); enterSetupMode();
+};
 setupClose.onclick = () => closeSetup();
 setupCancel.onclick = () => closeSetup();
 
