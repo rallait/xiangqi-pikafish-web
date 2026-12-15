@@ -295,6 +295,9 @@
   .comments .cmt-eval{margin-top:2px;font-size:11px;color:var(--small)}
   .comments .cmt-empty{color:var(--small);font-size:11.5px;line-height:1.7}
   #cmtToggle{margin:0}
+  #commentCard.off{border-style:dashed;opacity:.85}
+  #commentCard.off h3{color:var(--small);text-shadow:none}
+  #commentCard.off .comments{display:none}
   .score{font-size:17px;font-weight:700;color:var(--score);text-shadow:var(--score-glow);line-height:1.4}
   .evalbar{position:relative;height:14px;border-radius:7px;overflow:hidden;
            border:1px solid var(--card-border);background:var(--input-bg);margin-bottom:8px}
@@ -1253,6 +1256,7 @@ function moveToCN(b, from, to) {
 let commentaryOn = true;
 let comments = [];            // [{ply, byAI, side, cn, text, tags, eval, evalDelta}]
 let cmtLastEval = null;       // 上一手 AI 视角评估 {ply, v}，用于“评分变化”
+let cmtEvalHistory = [];      // [{ply, v}]：与开关/显示无关的评分基准，悔棋时按手数截断
 
 const CVAL = { R: 9, C: 4.5, N: 4, B: 2, A: 2, P: 1, K: 1000 };
 
@@ -1494,7 +1498,17 @@ function addComment(e) {
 function clearComments() {
   comments = [];
   cmtLastEval = null;
+  cmtEvalHistory = [];
   renderComments();
+}
+
+/* 记录评分基准：同手覆盖、按手数排序；关闭解说时也要记，否则悔棋后基准会跨多手 */
+function cmtRecordEval(ply, v) {
+  if (v == null) return;
+  cmtEvalHistory = cmtEvalHistory.filter(h => h.ply < ply);
+  cmtEvalHistory.push({ ply, v });
+  if (cmtEvalHistory.length > 128) cmtEvalHistory.shift();
+  cmtLastEval = { ply, v };
 }
 
 /* AI 每步搜索的分值（AI 视角）落到刚走完的那手人类棋上：给出评分变化 */
@@ -1502,14 +1516,16 @@ function noteEngineEval(scoreStr) {
   const v = cmtEval(scoreStr);
   if (v == null) return;
   const ply = moveList.length;
+  const prev = cmtLastEval;
   const c = comments[comments.length - 1];
   if (commentaryOn && c && !c.byAI && c.ply === ply) {
     c.eval = v;
-    if (cmtLastEval && cmtLastEval.v != null && cmtLastEval.ply < ply)
-      c.evalDelta = v - cmtLastEval.v;
+    // mate 用 ±99 占位，不参与兵力差值；只有双方都是普通评分时才显示分差
+    c.evalDelta = (prev && prev.ply < ply && Math.abs(prev.v) < 99 && Math.abs(v) < 99)
+      ? v - prev.v : null;
     renderComments();
   }
-  cmtLastEval = { ply, v };
+  cmtRecordEval(ply, v);
 }
 
 function renderComments() {
@@ -1531,11 +1547,11 @@ function renderComments() {
     let ev = "";
     if (c.eval != null) {
       ev = `<div class="cmt-eval">评估：${cmtEvalPhrase(c.eval)}`;
-      if (c.evalDelta != null) {
+      if (c.evalDelta != null && Math.abs(c.eval) < 99) {
         const d = c.evalDelta;
-        if (d >= 0.15) ev += ` · AI 比上一轮多得 ${d.toFixed(1)} 兵`;
-        else if (d <= -0.15) ev += ` · 你扳回 ${(-d).toFixed(1)} 兵`;
-        else ev += ` · 与上一轮基本持平`;
+        if (d >= 0.15) ev += ` · 较上一次引擎评分，AI 多得 ${d.toFixed(1)} 兵`;
+        else if (d <= -0.15) ev += ` · 较上一次引擎评分，你扳回 ${(-d).toFixed(1)} 兵`;
+        else ev += ` · 与上一次引擎评分基本持平`;
       }
       ev += `</div>`;
     }
@@ -2489,9 +2505,10 @@ function applyAIMove(from, to, suffix, info) {
   if (cmt) {
     addComment({ ply: moveList.length, byAI: true, side: aiSide, cn,
                  text: cmt.text, tags: cmt.tags, eval: cmt.eval });
-    // 这手之后局面的评估就取引擎给这手的评分，供下一手人类棋计算分差
-    if (cmt.eval != null) cmtLastEval = { ply: moveList.length, v: cmt.eval };
   }
+  // 评分基准与解说开关无关：关闭解说时也必须记录，否则悔棋/开关后分差会跨多手
+  const infoEval = info ? cmtEval(info.score) : null;
+  if (infoEval != null) cmtRecordEval(moveList.length, infoEval);
   if (checkGameEnd()) return true;
   if (gaveCheck) flashBanner("将军！", "check");
   setStatus(`轮到你走棋`);
@@ -2809,10 +2826,11 @@ document.getElementById("undo").onclick = () => {
   selected = -1; legal = []; lastAI = null; reviewPly = null;
   evalHist = evalHist.filter(h => h.ply <= moveList.length);
   drawEvalTrend();
-  // 解说同步回退：删掉被悔掉的手，评分基准回到悔棋后的最后一手
+  // 解说同步回退：删掉被悔掉的手，评分基准按手数截断（开关关闭时也保留历史）
   comments = comments.filter(c => c.ply <= moveList.length);
-  const lastCmt = comments.filter(c => c.eval != null).pop();
-  cmtLastEval = lastCmt ? { ply: lastCmt.ply, v: lastCmt.eval } : null;
+  cmtEvalHistory = cmtEvalHistory.filter(h => h.ply <= moveList.length);
+  const lastEval = cmtEvalHistory[cmtEvalHistory.length - 1];
+  cmtLastEval = lastEval ? { ply: lastEval.ply, v: lastEval.v } : null;
   renderComments();
   render();
   setStatus(turn === humanSide ? "已悔棋，轮到你走棋" : "已悔棋，AI 思考中…");
@@ -3035,7 +3053,11 @@ function openSetup() {
   setupSide.value = (humanSide === BLK) ? "black" : "red";
   setupOrig = {
     board: board.slice(), turn, firstTurn, humanSide, flipped,
-    moveList: moveList.slice(), importedGame, baseFen, posHistory: Object.assign({}, posHistory)
+    moveList: moveList.slice(), importedGame, baseFen, posHistory: Object.assign({}, posHistory),
+    // 摆谱里的清空/标准开局/导入 FEN 会清解说，取消时必须原样恢复
+    comments: comments.map(c => ({ ...c, tags: (c.tags || []).slice() })),
+    cmtLastEval: cmtLastEval ? { ...cmtLastEval } : null,
+    cmtEvalHistory: cmtEvalHistory.map(h => ({ ...h }))
   };
   selected = -1; legal = []; render();
 }
@@ -3051,9 +3073,13 @@ function restoreSetupOrig() {
   importedGame = setupOrig.importedGame;
   baseFen = setupOrig.baseFen;
   posHistory = Object.assign({}, setupOrig.posHistory);
+  comments = (setupOrig.comments || []).map(c => ({ ...c, tags: (c.tags || []).slice() }));
+  cmtLastEval = setupOrig.cmtLastEval ? { ...setupOrig.cmtLastEval } : null;
+  cmtEvalHistory = (setupOrig.cmtEvalHistory || []).map(h => ({ ...h }));
   setupSide.value = (humanSide === BLK) ? "black" : "red";
   setupTurn.value = (turn === BLK) ? "black" : "red";
   selected = -1; legal = []; render();
+  renderComments();
 }
 
 /* 我执方：切换后立即翻转棋盘，便于按自己视角摆 */
