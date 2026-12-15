@@ -331,6 +331,12 @@
   .clabel{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap}
   .cline{margin:5px 0}
   .tip{font-size:11.5px;color:var(--tip);line-height:1.75}
+  .llm-form{display:grid;gap:7px;margin:8px 0}
+  .llm-form label{display:grid;gap:3px;font-size:11.5px;color:var(--small)}
+  .llm-form input{width:100%;box-sizing:border-box;font-size:12px;padding:5px 7px}
+  .llm-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:4px}
+  .llm-actions button{padding:5px 10px;font-size:12px;border-radius:8px}
+  .comments .cmt-cloud{border-color:var(--accent);color:var(--accent)}
   .lastmove-pulse{transform-box:fill-box;transform-origin:center;animation:pulse 900ms ease-out 2}
   @keyframes pulse{
     0%{transform:scale(.85);opacity:.9}
@@ -742,6 +748,22 @@
       <div class="tip" id="cmtOff" hidden>Commentary is off. Tick “On” to resume from the next move.</div>
     </div>
 
+    <details class="card setgroup" id="llmCard">
+      <summary>LLM commentary (optional)<span class="sum-note">off by default</span></summary>
+      <div class="tip">When off, no external requests are made. When on, the local server forwards to the OpenAI-compatible endpoint you enter; the API key stays in the local config file and the page only sees a masked value. Works with DeepSeek, Qwen and other compatible endpoints.</div>
+      <label class="sw"><input type="checkbox" id="llmToggle"> Enable LLM polish</label>
+      <div class="llm-form">
+        <label>Base URL<input id="llmBase" type="url" spellcheck="false" placeholder="https://api.deepseek.com/v1"></label>
+        <label>Model<input id="llmModel" type="text" spellcheck="false" placeholder="deepseek-chat"></label>
+        <label>API Key<input id="llmKey" type="password" autocomplete="new-password" spellcheck="false" placeholder="Not saved"></label>
+      </div>
+      <div class="llm-actions">
+        <button id="llmSave" type="button">Save</button>
+        <button id="llmTest" type="button">Test connection</button>
+      </div>
+      <div class="tip" id="llmStatus" role="status"></div>
+    </details>
+
     <div class="card">
       <h3>Moves<span class="h3-note">click any move to review</span><button id="exportMoves" class="mini" title="Export current game record as text">Export</button></h3>
       <div class="review" id="reviewBar" hidden>
@@ -755,7 +777,7 @@
       <summary>Help & Tips</summary>
       <div class="tip">Click your piece to select it (legal targets shown), then click a target square.<br>
       The AI gets stronger over time: 1.3× in the middlegame, 1.6× in endgame grinds; after repeated checks it deliberately varies its plan and never violates the perpetual-check rule.<br>
-      This page talks only to the local engine — fully offline.</div>
+      This page talks to the local engine; it is fully offline by default and only contacts an external service after you enable and configure “LLM commentary”.</div>
     </details>
   </div>
 </div>
@@ -1259,6 +1281,12 @@ let comments = [];            // [{ply, byAI, side, cn, text, tags, eval, evalDe
 let cmtLastEval = null;       // previous AI-perspective eval {ply, v}, for score change
 let cmtEvalHistory = [];      // [{ply, v}]: baseline independent of the switch/display; trimmed on undo
 const CMT_EN = true;
+/* 可选大模型润色：默认关闭；关闭时不会发出任何 /llm_ 请求 */
+let llmConfig = { enabled: false, base_url: "", model: "", has_key: false, api_key_masked: "" };
+let llmCache = new Map();
+let llmQueue = [];
+let llmRunning = false;
+let llmWarned = false;
 
 const CVAL = { R: 9, C: 4.5, N: 4, B: 2, A: 2, P: 1, K: 1000 };
 const CNAME = { K: "king", A: "advisor", B: "elephant", N: "horse",
@@ -1884,21 +1912,194 @@ function describeMove(b0, from, to, side, ctx) {
 }
 
 function addComment(e) {
-  if (!commentaryOn) return;
+  if (!commentaryOn) return null;
   comments = comments.filter(c => c.ply < e.ply);
   comments.push(e);
   if (comments.length > 80) comments = comments.slice(-80);
   renderComments();
+  return e;
 }
 
 function clearComments() {
   comments = [];
   cmtLastEval = null;
   cmtEvalHistory = [];
+  llmQueue = [];
   renderComments();
 }
 
-/* Record the eval baseline: same ply replaces, and it is kept even when commentary is off */
+/* ================= 可选大模型解说（本地服务代理，默认关闭） ================= */
+function setLlmStatus(text) {
+  const el = document.getElementById("llmStatus");
+  if (el) el.textContent = text || "";
+}
+
+function applyLlmConfig(data) {
+  if (!data || !data.ok) return;
+  llmConfig = {
+    enabled: !!data.enabled,
+    base_url: data.base_url || "",
+    model: data.model || "",
+    has_key: !!data.has_key,
+    api_key_masked: data.api_key_masked || ""
+  };
+  const base = document.getElementById("llmBase");
+  const model = document.getElementById("llmModel");
+  const key = document.getElementById("llmKey");
+  const toggle = document.getElementById("llmToggle");
+  if (base) base.value = llmConfig.base_url;
+  if (model) model.value = llmConfig.model;
+  if (key) {
+    key.value = "";
+    key.placeholder = llmConfig.has_key
+      ? (CMT_EN ? `Saved ${llmConfig.api_key_masked}` : `已保存 ${llmConfig.api_key_masked}`)
+      : (CMT_EN ? "Not saved" : "未保存");
+  }
+  if (toggle) toggle.checked = llmConfig.enabled && llmConfig.has_key;
+  setLlmStatus(llmConfig.enabled
+    ? (CMT_EN ? "LLM commentary is on." : "大模型润色已开启。")
+    : (CMT_EN ? "Off by default — no external requests." : "默认关闭，不会发起外部请求。"));
+}
+
+async function llmPost(path, body, timeoutMs) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs || 9000);
+  try {
+    const res = await fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body || {}),
+      signal: ctrl.signal,
+      cache: "no-store"
+    });
+    let data = {};
+    try { data = await res.json(); } catch (e) {}
+    return { ok: res.ok, status: res.status, data };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function loadLlmConfig() {
+  try {
+    const res = await fetch("/llm_config", { cache: "no-store" });
+    if (!res.ok) throw new Error("config unavailable");
+    applyLlmConfig(await res.json());
+  } catch (e) {
+    setLlmStatus(CMT_EN ? "Local service unavailable; LLM commentary stays off." : "本机服务暂不可用，大模型解说保持关闭。");
+  }
+}
+
+async function saveLlmConfig(enabled) {
+  const base = document.getElementById("llmBase");
+  const model = document.getElementById("llmModel");
+  const key = document.getElementById("llmKey");
+  const body = {
+    enabled: !!enabled,
+    base_url: base ? base.value.trim() : "",
+    model: model ? model.value.trim() : "",
+    api_key: key ? key.value.trim() : ""
+  };
+  try {
+    const r = await llmPost("/llm_config", body, 6000);
+    if (r.ok && r.data && r.data.ok) {
+      applyLlmConfig({ ...r.data, ok: true });
+      llmCache.clear();
+      llmQueue = [];
+      setLlmStatus(r.data.enabled
+        ? (CMT_EN ? "Saved. LLM commentary is on." : "已保存，大模型润色已开启。")
+        : (CMT_EN ? "Saved. LLM commentary is off." : "已保存，大模型润色未开启。"));
+      return true;
+    }
+    setLlmStatus((r.data && r.data.error) || (CMT_EN ? "Save failed." : "保存失败。"));
+    return false;
+  } catch (e) {
+    setLlmStatus(CMT_EN ? "Cannot reach local service." : "无法连接本机服务。");
+    return false;
+  }
+}
+
+async function testLlmConnection() {
+  const base = document.getElementById("llmBase");
+  const model = document.getElementById("llmModel");
+  const key = document.getElementById("llmKey");
+  setLlmStatus(CMT_EN ? "Testing…" : "测试中…");
+  try {
+    const r = await llmPost("/llm_test", {
+      base_url: base ? base.value.trim() : "",
+      model: model ? model.value.trim() : "",
+      api_key: key ? key.value.trim() : ""
+    }, 10000);
+    if (r.ok && r.data && r.data.ok) {
+      setLlmStatus((CMT_EN ? "Connected: " : "连接成功：") + (r.data.model || ""));
+    } else {
+      setLlmStatus((r.data && r.data.error) || (CMT_EN ? "Connection failed." : "连接失败。"));
+    }
+  } catch (e) {
+    setLlmStatus(CMT_EN ? "Connection failed or timed out." : "连接失败或超时。");
+  }
+}
+
+function applyLlmText(entry, text) {
+  if (!entry || !text || !commentaryOn || !llmConfig.enabled) return;
+  if (!comments.includes(entry)) return;
+  if (!entry.textLocal) entry.textLocal = entry.text;
+  entry.text = text;
+  entry.llm = true;
+  renderComments();
+}
+
+function maybeLlmComment(entry, facts) {
+  if (!entry || !commentaryOn || !llmConfig.enabled) return;
+  const key = [facts.fen_after, facts.move_uci, facts.score || "", llmConfig.model].join("|");
+  if (llmCache.has(key)) {
+    applyLlmText(entry, llmCache.get(key));
+    return;
+  }
+  llmQueue = llmQueue.filter(j => j.entry !== entry);
+  llmQueue.push({ entry, facts, key, model: llmConfig.model });
+  if (llmQueue.length > 8) llmQueue = llmQueue.slice(-8);
+  pumpLlmQueue();
+}
+
+async function pumpLlmQueue() {
+  if (llmRunning) return;
+  llmRunning = true;
+  try {
+    while (llmQueue.length) {
+      const job = llmQueue.shift();
+      if (!commentaryOn || !llmConfig.enabled) continue;
+      if (!comments.includes(job.entry)) continue;
+      if (llmCache.has(job.key)) {
+        applyLlmText(job.entry, llmCache.get(job.key));
+        continue;
+      }
+      try {
+        const r = await llmPost("/llm_comment", job.facts, 9000);
+        if (!commentaryOn || !llmConfig.enabled || job.model !== llmConfig.model) continue;
+        if (r.ok && r.data && r.data.ok && r.data.text) {
+          if (llmCache.size >= 100) llmCache.delete(llmCache.keys().next().value);
+          llmCache.set(job.key, r.data.text);
+          applyLlmText(job.entry, r.data.text);
+          llmWarned = false;
+        } else if (!llmWarned) {
+          llmWarned = true;
+          setLlmStatus(CMT_EN ? "LLM unavailable; local commentary kept." : "大模型暂不可用，已回退本地解说。");
+        }
+      } catch (e) {
+        if (!llmWarned) {
+          llmWarned = true;
+          setLlmStatus(CMT_EN ? "LLM timed out; local commentary kept." : "大模型超时，已回退本地解说。");
+        }
+      }
+    }
+  } finally {
+    llmRunning = false;
+    if (llmQueue.length) setTimeout(pumpLlmQueue, 0);
+  }
+}
+
+/* 记录评分基准：同手覆盖、按手数排序；关闭解说时也要记，否则悔棋后基准会跨多手 */
 function cmtRecordEval(ply, v) {
   if (v == null) return;
   cmtEvalHistory = cmtEvalHistory.filter(h => h.ply < ply);
@@ -1939,7 +2140,8 @@ function renderComments() {
   }
   const curPly = reviewPly === null ? moveList.length : reviewPly;
   box.innerHTML = comments.slice(-40).map(c => {
-    const tags = (c.tags || []).map(t => `<span class="cmt-tag">${t}</span>`).join("");
+    const tags = (c.tags || []).map(t => `<span class="cmt-tag">${t}</span>`).join("") +
+      (c.llm ? `<span class="cmt-tag cmt-cloud">${CMT_EN ? "LLM" : "云端"}</span>` : "");
     let ev = "";
     if (c.eval != null) {
       ev = `<div class="cmt-eval">Eval: ${cmtEvalPhrase(c.eval)}`;
@@ -2793,8 +2995,10 @@ function doHumanMove(from, to) {
   const cn = moveToCN(board, from, to);
   const cap = !!board[to];
   const capP = board[to];
+  const fenBefore = boardToFEN(board, humanSide);
   const cmt = commentaryOn ? describeMove(board, from, to, humanSide, {}) : null;
   board = applyMove(board, from, to);
+  const fenAfter = boardToFEN(board, other(humanSide));
   const gaveCheck = kingAttacked(board, other(humanSide));
   const gaveChase = !gaveCheck && isChasing(board, humanSide);
   moveList.push({ from, to, uci: uciOf(from, to), cn, byAI:false, side:humanSide,
@@ -2807,8 +3011,14 @@ function doHumanMove(from, to) {
   render();
   playMoveSound(false, cap);
   document.getElementById("lasthint").textContent = `Last move: you ${cn}`;
-  if (cmt) addComment({ ply: moveList.length, byAI: false, side: humanSide, cn,
-                        text: cmt.text, tags: cmt.tags, eval: null });
+  if (cmt) {
+    const entry = addComment({ ply: moveList.length, byAI: false, side: humanSide, cn,
+                               text: cmt.text, tags: cmt.tags, eval: null });
+    maybeLlmComment(entry, {
+      fen_before: fenBefore, fen_after: fenAfter, move_uci: uciOf(from, to), move_cn: cn,
+      side: humanSide === RED ? "red" : "black", score: "", pv: "", candidates: [], local_text: cmt.text
+    });
+  }
   if (checkGameEnd()) return;
   if (gaveCheck) flashBanner("Check!", "check");
   setStatus(`AI is thinking…`);
@@ -2885,10 +3095,12 @@ function applyAIMove(from, to, suffix, info) {
   const cn = moveToCN(board, from, to);
   const cap = !!board[to];
   const capP = board[to];
+  const fenBefore = boardToFEN(board, aiSide);
   // Commentary must be built before the move: captures / checks / attacked pieces
   // all refer to the pre-move position
   const cmt = commentaryOn ? describeMove(board, from, to, aiSide, info || {}) : null;
   board = applyMove(board, from, to);
+  const fenAfter = boardToFEN(board, humanSide);
   const gaveCheck = kingAttacked(board, humanSide);
   const gaveChase = !gaveCheck && isChasing(board, aiSide);
   moveList.push({ from, to, uci: uciOf(from, to), cn, byAI:true, side:aiSide,
@@ -2901,8 +3113,14 @@ function applyAIMove(from, to, suffix, info) {
   render();
   playMoveSound(true, cap);
   if (cmt) {
-    addComment({ ply: moveList.length, byAI: true, side: aiSide, cn,
-                 text: cmt.text, tags: cmt.tags, eval: cmt.eval });
+    const entry = addComment({ ply: moveList.length, byAI: true, side: aiSide, cn,
+                               text: cmt.text, tags: cmt.tags, eval: cmt.eval });
+    maybeLlmComment(entry, {
+      fen_before: fenBefore, fen_after: fenAfter, move_uci: uciOf(from, to), move_cn: cn,
+      side: aiSide === RED ? "red" : "black",
+      score: (info && info.score) || "", pv: (info && info.pv) || "",
+      candidates: (info && info.candidates) || [], local_text: cmt.text
+    });
   }
   // Baseline is independent of the coach switch; record it even when commentary is off
   const infoEval = info ? cmtEval(info.score) : null;
@@ -3348,6 +3566,28 @@ function paintThemePicker(active) {
     };
   }
   renderComments();
+})();
+(function initLlmSettings() {
+  const toggle = document.getElementById("llmToggle");
+  const save = document.getElementById("llmSave");
+  const test = document.getElementById("llmTest");
+  const base = document.getElementById("llmBase");
+  const model = document.getElementById("llmModel");
+  const key = document.getElementById("llmKey");
+  if (!toggle || !save || !test) return;
+  toggle.onchange = async () => {
+    const want = toggle.checked;
+    if (want && (!base.value.trim() || !model.value.trim() || (!key.value.trim() && !llmConfig.has_key))) {
+      toggle.checked = false;
+      setLlmStatus(CMT_EN ? "Fill Base URL, model and API key first." : "请先填写 Base URL、模型和 API Key。");
+      return;
+    }
+    const ok = await saveLlmConfig(want);
+    if (!ok) toggle.checked = !want;
+  };
+  save.onclick = () => saveLlmConfig(toggle.checked);
+  test.onclick = () => testLlmConnection();
+  loadLlmConfig();
 })();
 /* 设置持久化：Play as / Level / 套路 / 音效（主题与特效各自已有 xq_theme / xq_fx） */
 (function initSettings() {
