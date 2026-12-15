@@ -331,12 +331,6 @@
   .clabel{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap}
   .cline{margin:5px 0}
   .tip{font-size:11.5px;color:var(--tip);line-height:1.75}
-  .llm-form{display:grid;gap:7px;margin:8px 0}
-  .llm-form label{display:grid;gap:3px;font-size:11.5px;color:var(--small)}
-  .llm-form input{width:100%;box-sizing:border-box;font-size:12px;padding:5px 7px}
-  .llm-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:4px}
-  .llm-actions button{padding:5px 10px;font-size:12px;border-radius:8px}
-  .comments .cmt-cloud{border-color:var(--accent);color:var(--accent)}
   .lastmove-pulse{transform-box:fill-box;transform-origin:center;animation:pulse 900ms ease-out 2}
   @keyframes pulse{
     0%{transform:scale(.85);opacity:.9}
@@ -748,22 +742,6 @@
       <div class="tip" id="cmtOff" hidden>Commentary is off. Tick “On” to resume from the next move.</div>
     </div>
 
-    <details class="card setgroup" id="llmCard">
-      <summary>LLM commentary (optional)<span class="sum-note">off by default</span></summary>
-      <div class="tip">When off, no external requests are made. When on, the local server forwards to the OpenAI-compatible endpoint you enter; the API key stays in the local config file and the page only sees a masked value. Works with DeepSeek, Qwen and other compatible endpoints.</div>
-      <label class="sw"><input type="checkbox" id="llmToggle"> Enable LLM polish</label>
-      <div class="llm-form">
-        <label>Base URL<input id="llmBase" type="url" spellcheck="false" placeholder="https://api.deepseek.com/v1"></label>
-        <label>Model<input id="llmModel" type="text" spellcheck="false" placeholder="deepseek-chat"></label>
-        <label>API Key<input id="llmKey" type="password" autocomplete="new-password" spellcheck="false" placeholder="Not saved"></label>
-      </div>
-      <div class="llm-actions">
-        <button id="llmSave" type="button">Save</button>
-        <button id="llmTest" type="button">Test connection</button>
-      </div>
-      <div class="tip" id="llmStatus" role="status"></div>
-    </details>
-
     <div class="card">
       <h3>Moves<span class="h3-note">click any move to review</span><button id="exportMoves" class="mini" title="Export current game record as text">Export</button></h3>
       <div class="review" id="reviewBar" hidden>
@@ -777,7 +755,7 @@
       <summary>Help & Tips</summary>
       <div class="tip">Click your piece to select it (legal targets shown), then click a target square.<br>
       The AI gets stronger over time: 1.3× in the middlegame, 1.6× in endgame grinds; after repeated checks it deliberately varies its plan and never violates the perpetual-check rule.<br>
-      This page talks to the local engine; it is fully offline by default and only contacts an external service after you enable and configure “LLM commentary”.</div>
+      This page talks only to the local engine — fully offline.</div>
     </details>
   </div>
 </div>
@@ -1281,12 +1259,6 @@ let comments = [];            // [{ply, byAI, side, cn, text, tags, eval, evalDe
 let cmtLastEval = null;       // previous AI-perspective eval {ply, v}, for score change
 let cmtEvalHistory = [];      // [{ply, v}]: baseline independent of the switch/display; trimmed on undo
 const CMT_EN = true;
-/* 可选大模型润色：默认关闭；关闭时不会发出任何 /llm_ 请求 */
-let llmConfig = { enabled: false, base_url: "", model: "", has_key: false, api_key_masked: "" };
-let llmCache = new Map();
-let llmQueue = [];
-let llmRunning = false;
-let llmWarned = false;
 
 const CVAL = { R: 9, C: 4.5, N: 4, B: 2, A: 2, P: 1, K: 1000 };
 const CNAME = { K: "king", A: "advisor", B: "elephant", N: "horse",
@@ -1632,6 +1604,7 @@ function cmtPositionNote(b0, b1, from, to, side, t) {
     if (ownPawn + enemyPawn === 0) {
       if (!blockers.length) notes.push({ text: cmtT(`车占住${cmtFile(to, side)}这条开放线，车路直通对方底线`, `The rook takes the open ${cmtFile(to, side)}, with a clear road to the back rank`), tag: "控线" });
       else if (sideOf(blockers[0]) === side) notes.push({ text: cmtT(`车占住${cmtFile(to, side)}这条开放线，但己方${cmtName(blockers[0])}还挡在线上`, `The rook takes the open ${cmtFile(to, side)}, though our own ${cmtName(blockers[0])} still blocks the file`), tag: "控线" });
+      else if (blockers[0].toUpperCase() === "K") notes.push({ text: cmtT(`车占住${cmtFile(to, side)}这条开放线，线上正对着对方将门`, `The rook takes the open ${cmtFile(to, side)}, looking straight at the enemy palace`), tag: "控线" });
       else notes.push({ text: cmtT(`车占住${cmtFile(to, side)}这条开放线，线上还有对方${cmtName(blockers[0])}`, `The rook takes the open ${cmtFile(to, side)}, where the opponent's ${cmtName(blockers[0])} still stands`), tag: "控线" });
     } else if (enemyPawn === 0) {
       notes.push({ text: cmtT(`车压上半开放线，${cmtFile(to, side)}上没有己方兵挡路`, `The rook takes a half-open ${cmtFile(to, side)}, with no friendly pawn in the way`), tag: "控线" });
@@ -1690,7 +1663,11 @@ function cmtTag(t) {
   const en = { "得子": "Capture", "兑子": "Trade", "防守": "Defense", "捉子": "Threat",
     "牵制": "Pin", "控线": "File control", "过河": "Cross river", "兵型": "Pawn structure",
     "空头炮": "Hollow cannon", "将军": "Check", "绝杀": "Mate", "风险": "Risk",
-    "开局库": "Opening book", "王位": "King position", "解将": "Check reply" };
+    "开局库": "Opening book", "王位": "King position", "解将": "Check reply",
+    "马后炮": "Horse-behind-cannon", "重炮": "Double cannon", "闷宫": "Smothered palace",
+    "双车错": "Double-rook net", "抽将": "Check with gain", "闪击": "Discovered check",
+    "捉双": "Double attack", "兑子得子": "Winning trade", "得子": "Free capture",
+    "无根子": "Loose piece" };
   return CMT_EN ? (en[t] || t) : t;
 }
 
@@ -1733,7 +1710,7 @@ function cmtPhaseNote(b0, b1, side, ply, phase, from, to, t) {
     const k = findKing(b1, side);
     const kingName = side === RED ? "红帅" : "黑将";
     const placement = cmtT(`${name}落到${cmtOwnRank(to, side)}的${cmtFile(to, side)}`,
-                           `the ${name} reaches ${cmtFile(to, side)} on ${cmtOwnRank(to, side)}`);
+                           `the ${name} reaches ${cmtFile(to, side)} on its ${cmtOwnRank(to, side)}`);
     return cmtT(cmtPick([
       `残局，双方兵数${own.total}:${opp.total}，${kingName}在${cmtFile(k, side)}；${placement}，兵和王位比子力更值钱`,
       `残局先看兵的通路和${kingName}的位置：${kingName}现在在${cmtFile(k, side)}，双方兵数${own.total}:${opp.total}；${placement}`,
@@ -1757,6 +1734,13 @@ function cmtPhaseNote(b0, b1, side, ply, phase, from, to, t) {
   ]));
 }
 
+/* 英文页用坐标着法，中文页继续用中文记谱，避免英文里混入中文数字 */
+function cmtMoveLabel(b, uci) {
+  if (!uci) return "";
+  if (CMT_EN) return uci.length === 4 ? uci.slice(0, 2) + "→" + uci.slice(2) : uci;
+  return cmtUciCn(b, uci) || uci;
+}
+
 /* 为什么选这手而不是别的候选：排序、分差、取舍 */
 function cmtCandidateNote(b0, side, to, movedUci, ctx) {
   const cs = ctx.candidates;
@@ -1764,8 +1748,8 @@ function cmtCandidateNote(b0, side, to, movedUci, ctx) {
   const rank = cs.findIndex(c => c.uci === movedUci);
   if (rank < 0) return "";
   const first = cs[0], chosen = cs[rank];
-  const firstName = cmtUciCn(b0, first.uci) || cmtT("首选", "the top choice");
-  const chosenName = cmtUciCn(b0, movedUci);
+  const firstName = cmtMoveLabel(b0, first.uci) || cmtT("首选", "the top choice");
+  const chosenName = cmtMoveLabel(b0, movedUci);
   if (ctx.book) {
     return rank === 0
       ? cmtT(cmtPick(["这是开局库当前最热的一手", "开局库里这手热度最高", "这是本局面开局库的首选热度着法"]),
@@ -1780,17 +1764,17 @@ function cmtCandidateNote(b0, side, to, movedUci, ctx) {
     if (v1 != null && v2 != null && Math.abs(v1) < 99 && Math.abs(v2) < 99) {
       const gap = v1 - v2;
       if (gap >= 0.25) return cmtT(cmtPick([
-        `比次优的${cmtUciCn(b0, second.uci)}多${gap.toFixed(1)}兵，所以优先走这手`,
-        `次优${cmtUciCn(b0, second.uci)}要少${gap.toFixed(1)}兵，差距就在这里`,
-        `与次优${cmtUciCn(b0, second.uci)}拉开${gap.toFixed(1)}兵，选它更稳`
+        `比次优的${cmtMoveLabel(b0, second.uci)}多${gap.toFixed(1)}兵，所以优先走这手`,
+        `次优${cmtMoveLabel(b0, second.uci)}要少${gap.toFixed(1)}兵，差距就在这里`,
+        `与次优${cmtMoveLabel(b0, second.uci)}拉开${gap.toFixed(1)}兵，选它更稳`
       ]), cmtPick([
-        `It is ${gap.toFixed(1)} pawns better than the runner-up ${cmtUciCn(b0, second.uci)}, so it gets the nod`,
-        `The runner-up ${cmtUciCn(b0, second.uci)} is ${gap.toFixed(1)} pawns short; that is the whole gap`,
-        `It beats ${cmtUciCn(b0, second.uci)} by ${gap.toFixed(1)} pawns and is the safer pick`
+        `It is ${gap.toFixed(1)} pawns better than the runner-up ${cmtMoveLabel(b0, second.uci)}, so it gets the nod`,
+        `The runner-up ${cmtMoveLabel(b0, second.uci)} is ${gap.toFixed(1)} pawns short; that is the whole gap`,
+        `It beats ${cmtMoveLabel(b0, second.uci)} by ${gap.toFixed(1)} pawns and is the safer pick`
       ]));
-      if (gap < 0.15) return cmtT(`与次优${cmtUciCn(b0, second.uci)}几乎同分，选这手更多是看${cmtZone(to)}的阵型需要`,
-        `It is almost level with ${cmtUciCn(b0, second.uci)}, so the choice is mostly about the structure on ${cmtZone(to)}`);
-      return cmtT(`比次优的${cmtUciCn(b0, second.uci)}好${gap.toFixed(1)}兵`, `It is ${gap.toFixed(1)} pawns ahead of ${cmtUciCn(b0, second.uci)}`);
+      if (gap < 0.15) return cmtT(`与次优${cmtMoveLabel(b0, second.uci)}几乎同分，选这手更多是看${cmtZone(to)}的阵型需要`,
+        `It is almost level with ${cmtMoveLabel(b0, second.uci)}, so the choice is mostly about the structure on ${cmtZone(to)}`);
+      return cmtT(`比次优的${cmtMoveLabel(b0, second.uci)}好${gap.toFixed(1)}兵`, `It is ${gap.toFixed(1)} pawns ahead of ${cmtMoveLabel(b0, second.uci)}`);
     }
     return "";
   }
@@ -1816,7 +1800,9 @@ function cmtPvNote(b0, b1, movedUci, ctx) {
   const start = toks[0] === movedUci ? 1 : 0;
   const rest = toks.slice(start, start + 2);
   if (!rest.length) return "";
-  const line = cmtPvToCn(start ? b1 : b0, rest.join(" "), 2);
+  const line = CMT_EN
+    ? rest.map(x => x.slice(0, 2) + "→" + x.slice(2)).join(" ")
+    : cmtPvToCn(start ? b1 : b0, rest.join(" "), 2);
   if (!line) return "";
   return cmtT(cmtPick([`引擎主变接着是${line}`, `主变续着是${line}`, `预计后续会走${line}`]),
     cmtPick([`The engine line continues ${line}`, `The main line runs ${line}`, `The expected continuation is ${line}`]));
@@ -1834,6 +1820,178 @@ function cmtRiskNote(b1, side) {
 }
 
 /* 生成一手棋的解说：ctx 可带 score / pv / candidates / book / themeName / forced / pickedByUser */
+/* ================= 棋理 v1：可验证的战术识别 =================
+   所有规则只读 b0/b1（走子前后）与合法着法，不新增引擎搜索。
+   每个函数都基于具体子力、线路和将帅受攻关系，宁可少报，不凭印象报。 */
+function cmtBetween(a, b) {
+  const ar = rowOf(a), ac = colOf(a), br = rowOf(b), bc = colOf(b);
+  const out = [];
+  if (ar === br) {
+    for (let c = Math.min(ac, bc) + 1; c < Math.max(ac, bc); c++) out.push(idx(c, ar));
+  } else if (ac === bc) {
+    for (let r = Math.min(ar, br) + 1; r < Math.max(ar, br); r++) out.push(idx(ac, r));
+  }
+  return out;
+}
+
+function cmtKingNeighbors(b, k) {
+  const r = rowOf(k), c = colOf(k), out = [];
+  const rows = sideOf(b[k]) === RED ? [0, 2] : [7, 9];
+  for (const [dr, dc] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+    const nr = r + dr, nc = c + dc;
+    if (nr < rows[0] || nr > rows[1] || nc < 3 || nc > 5) continue;
+    out.push(idx(nc, nr));
+  }
+  return out;
+}
+
+/* 这手新产生的、或由这枚子直接产生的对方重子威胁 */
+function cmtNewAttacks(b0, b1, side, to) {
+  const enemy = other(side), ek = findKing(b1, enemy);
+  const before = new Set(cmtThreats(b0, side).map(x => x.idx));
+  return cmtThreats(b1, side).filter(x => x.idx !== ek && (x.from === to || !before.has(x.idx)) &&
+    cmtVal(x.p, x.idx) >= 4);
+}
+
+/* 吃子后的净子力收益：对方吃回、我方再吃回都算进去 */
+function cmtCaptureNet(b0, b1, from, to, side, capP) {
+  const p = b0[from], enemy = other(side);
+  const pv = cmtVal(p, from), cv = cmtVal(capP, to);
+  const rec = cmtLegalAttackers(b1, to, enemy);
+  if (!rec.length) return cv;
+  const guards = cmtDefenders(b1, to, side);
+  return guards.length ? cv + cmtVal(rec[0].p, to) - pv : cv - pv;
+}
+
+function cmtTactics(b0, b1, side, from, to, t, capP, isCheck, mate) {
+  const enemy = other(side), out = [];
+  const ek = findKing(b1, enemy);
+  const checkers = isCheck ? cmtLegalAttackers(b1, ek, side) : [];
+  const checker = checkers.length ? checkers[0] : null;
+  const checkerP = checker ? b1[checker.from] : null;
+  const between = checker ? cmtBetween(checker.from, ek) : [];
+  const betweenPieces = between.filter(i => b1[i]);
+  const screenIdx = betweenPieces.length === 1 ? betweenPieces[0] : -1;
+  const screenP = screenIdx >= 0 ? b1[screenIdx] : null;
+
+  // 马后炮 / 重炮：炮将军时，唯一的炮架分别是己方马 / 己方炮
+  if (isCheck && checkers.length === 1 && checkerP && checkerP.toUpperCase() === "C" &&
+      screenP && sideOf(screenP) === side) {
+    if (screenP.toUpperCase() === "N") {
+      out.push({ name: "马后炮", tag: "马后炮",
+        text: cmtT(`马后炮：${cmtName(checkerP)}借${cmtFile(screenIdx, side)}的马作炮架将军，马同时封住${cmtFile(ek, enemy)}的将门`,
+          `Horse-behind-cannon: the cannon uses the horse on ${cmtFile(screenIdx, side)} as a screen to check, while the horse covers the king's exits`) });
+    } else if (screenP.toUpperCase() === "C") {
+      out.push({ name: "重炮", tag: "重炮",
+        text: cmtT(`重炮：两门炮叠在${cmtFile(ek, enemy)}同一条线上，前炮作架、后炮将军，将门被压死`,
+          `Double cannon: both cannons line up on ${cmtFile(ek, enemy)}, the front one as a screen and the rear one giving check`) });
+    }
+  }
+
+  // 闷宫：炮将死，且将的九宫出口被对方自己的士象堵住
+  if (mate && checkers.length === 1 && checkerP && checkerP.toUpperCase() === "C") {
+    const blocked = cmtKingNeighbors(b1, ek).filter(i => b1[i] && sideOf(b1[i]) === enemy).length;
+    if (blocked >= 1) {
+      out.push({ name: "闷宫", tag: "闷宫",
+        text: cmtT(`闷宫：对方自己的士象堵住九宫，${cmtName(checkerP)}一将到底，将已无路可走`,
+          `Smothered palace: the defender's own advisors/elephants block the palace, and the cannon mates with no escape`) });
+    }
+  }
+
+  // 双车错：将死时两只车分别照将/封住将门
+  if (mate) {
+    const rooks = [];
+    for (let i = 0; i < 90; i++) if (b1[i] && sideOf(b1[i]) === side && b1[i].toUpperCase() === "R") rooks.push(i);
+    if (rooks.length >= 2) {
+      const squares = [ek].concat(cmtKingNeighbors(b1, ek));
+      const hitting = rooks.filter(r => squares.some(sq =>
+        cmtLegalAttackers(b1, sq, side).some(x => x.from === r)));
+      if (hitting.length >= 2) {
+        out.push({ name: "双车错", tag: "双车错",
+          text: cmtT(`双车错：两只车分占不同线路，一只照将、一只封住将门，形成交叉杀网`,
+            `Double-rook net: the two rooks work on different lines, one checking and the other covering the exits`) });
+      }
+    }
+  }
+
+  // 闪击：将军的子不是这手直接走的子，且这手原先确实挡在将军线路上，走开后闪出
+  const beforeLine = checker ? cmtBetween(checker.from, ek) : [];
+  if (isCheck && checker && checker.from !== to && beforeLine.includes(from)) {
+    out.push({ name: "闪击", tag: "闪击",
+      text: cmtT(`闪击：这手让开线路，${cmtFile(checker.from, side)}的${cmtName(checkerP)}闪出来将军`,
+        `Discovered check: this move clears the line, and the ${cmtName(checkerP)} on ${cmtFile(checker.from, side)} gives check`) });
+  }
+
+  // 抽将：将军同时新咬住一个无根/更高价值的目标，对方应将军后可能丢子
+  if (isCheck && !mate && checker) {
+    const atk = cmtNewAttacks(b0, b1, side, to);
+    const target = atk.find(x => {
+      const guards = cmtDefenders(b1, x.idx, enemy);
+      return !guards.length || cmtVal(x.p, x.idx) > cmtVal(checkerP, checker.from);
+    });
+    if (target) {
+      out.push({ name: "抽将", tag: "抽将",
+        text: cmtT(`抽将：${cmtName(checkerP)}将军的同时咬住${cmtFile(target.idx, enemy)}的${cmtName(target.p)}，对方应先应将，之后可能丢子`,
+          `Check with gain: while giving check, the ${cmtName(checkerP)} also hits the ${cmtName(target.p)} on ${cmtFile(target.idx, enemy)}, so the reply may lose material`) });
+    }
+  }
+
+  // 牵制：对方重子被钉住，挪开就会露将（用移除该子后重新做将帅受攻判定）
+  for (let i = 0; i < 90; i++) {
+    const q = b1[i];
+    if (!q || sideOf(q) !== enemy || q.toUpperCase() === "K" || cmtVal(q, i) < 4) continue;
+    if (cmtPinned(b1, i, enemy)) {
+      out.push({ name: "牵制", tag: "牵制",
+        text: cmtT(`牵制：对方${cmtName(q)}在${cmtFile(i, enemy)}被钉住，挪开就会露将，暂时不能轻动`,
+          `Pin: the ${cmtName(q)} on ${cmtFile(i, enemy)} is pinned; moving it would expose the king`) });
+      break;
+    }
+  }
+
+  // 捉双：这手新产生两个重子目标
+  const newAtk = cmtNewAttacks(b0, b1, side, to);
+  if (newAtk.length >= 2) {
+    const t1 = newAtk[0], t2 = newAtk[1];
+    out.push({ name: "捉双", tag: "捉双",
+      text: cmtT(`捉双：这手同时咬住${cmtFile(t1.idx, enemy)}的${cmtName(t1.p)}和${cmtFile(t2.idx, enemy)}的${cmtName(t2.p)}，对方只能先救一个`,
+        `Double attack: this move hits the ${cmtName(t1.p)} on ${cmtFile(t1.idx, enemy)} and the ${cmtName(t2.p)} on ${cmtFile(t2.idx, enemy)} at once`) });
+  }
+
+  // 兑子得子 / 得子：按实际能否吃回计算净收益
+  if (capP) {
+    const net = cmtCaptureNet(b0, b1, from, to, side, capP);
+    const rec = cmtLegalAttackers(b1, to, enemy);
+    if (net >= 0.75) {
+      const name = rec.length ? "兑子得子" : "得子";
+      out.push({ name, tag: name,
+        text: cmtT(`${rec.length ? "兑子得子" : "得子"}：这手吃${cmtName(capP)}后，${rec.length ? "兑子" : "白吃"}净赚约${net.toFixed(1)}兵`,
+          `${rec.length ? "Winning trade" : "Free capture"}: after taking the ${cmtName(capP)}, the line nets about ${net.toFixed(1)} pawns`) });
+    }
+  }
+
+  // 无根子被攻：这手新盯住一个没有合法保护的重子
+  if (!capP) {
+    const loose = newAtk.find(x => !cmtDefended(b1, x.idx, enemy));
+    if (loose) {
+      out.push({ name: "无根子被攻", tag: "无根子",
+        text: cmtT(`无根子：对方${cmtName(loose.p)}在${cmtFile(loose.idx, enemy)}没有保护，${cmtFile(loose.from, side)}的${cmtName(loose.attacker)}正盯着它`,
+          `Loose piece: the ${cmtName(loose.p)} on ${cmtFile(loose.idx, enemy)} is undefended and the ${cmtName(loose.attacker)} on ${cmtFile(loose.from, side)} is attacking it`) });
+    }
+  }
+
+  // 绝杀/将军也纳入统一识别结果（文字由 cmtCheckNote 负责，避免重复）
+  if (mate) out.push({ name: "绝杀", tag: "绝杀", text: "" });
+  else if (isCheck) out.push({ name: "将军", tag: "将军", text: "" });
+
+  return out;
+}
+
+/* 生成一手棋的解说：动作 → 直接目的 → 战术/威胁 → 主变与取舍 → 风险。
+   ctx 可带 score / pv / candidates / book / themeName / forced / pickedByUser。 */
+/* 生成一手棋的解说：动作 → 直接目的 → 战术/威胁 → 主变与取舍 → 风险。
+   ctx 可带 score / pv / candidates / book / themeName / forced / pickedByUser。 */
+/* 生成一手棋的解说：动作 → 直接目的 → 战术/威胁 → 主变与取舍 → 风险。
+   ctx 可带 score / pv / candidates / book / themeName / forced / pickedByUser。 */
 function describeMove(b0, from, to, side, ctx) {
   ctx = ctx || {};
   const p = b0[from], capP = b0[to];
@@ -1847,7 +2005,8 @@ function describeMove(b0, from, to, side, ctx) {
   const phase = cmtPhase(b1, moveList.length);
   if (ctx.book && phase !== "opening") ctx = { ...ctx, book: false };
   const evalV = cmtEval(ctx.score);
-  const notes = [], tags = [];
+  const notes = [];
+  let tags = [];
 
   if (wasCheck && !mate) notes.push(t === "K"
     ? cmtT(`先把${cmtName(p)}移开，解除将军`, `First the ${cmtName(p)} steps aside to answer the check`)
@@ -1875,28 +2034,45 @@ function describeMove(b0, from, to, side, ctx) {
 
   if (capP) {
     const c = cmtCaptureNote(b0, b1, from, to, side, capP);
-    notes.push(c.text); purposeTag = c.tag; tags.push(c.tag);
+    notes.push(c.text); purposeTag = purposeTag || c.tag; tags.push(c.tag);
   } else {
     const d = cmtDefenseNote(b0, b1, from, to, side);
-    if (d) { notes.push(d.text); purposeTag = d.tag; tags.push(d.tag); }
+    if (d) { notes.push(d.text); purposeTag = purposeTag || d.tag; tags.push(d.tag); }
+  }
+
+  // 战术识别：只把可验证的战术写进解说，最多两条，避免标签堆砌
+  const tactics = cmtTactics(b0, b1, side, from, to, t, capP, isCheck, mate);
+  let tacticCount = 0;
+  for (const x of tactics) {
+    if (tacticCount >= 2) break;
+    if (tags.includes(x.tag)) continue;
+    // 吃子收益已由 cmtCaptureNote 讲清，战术只保留标签，避免同义重复
+    if (capP && (x.name === "兑子得子" || x.name === "得子")) { tags.push(x.tag); continue; }
+    notes.push(x.text); tags.push(x.tag);
+    if (!purposeTag) purposeTag = x.tag;
+    tacticCount++;
+  }
+  const attackTactic = tactics.some(x => ["捉双", "无根子被攻", "牵制", "抽将", "闪击",
+    "马后炮", "重炮", "闷宫", "双车错"].includes(x.name));
+  if (tactics.some(x => x.name === "兑子得子" || x.name === "得子"))
+    tags = tags.filter(t => t !== "得子" && t !== "兑子");
+  if (!capP && !attackTactic) {
     const a = cmtAttackNote(b0, b1, side, to);
-    if (a) {
-      if (!d || d.tag !== a.tag) { notes.push(a.text); tags.push(a.tag); }
-      if (!purposeTag) purposeTag = a.tag;
-    }
+    if (a) { notes.push(a.text); if (!purposeTag) purposeTag = a.tag; tags.push(a.tag); }
   }
 
   const pos = cmtPositionNote(b0, b1, from, to, side, t);
-  pos.slice(0, 2).forEach(x => { notes.push(x.text); tags.push(x.tag); if (!purposeTag) purposeTag = x.tag; });
-  notes.push(cmtPhaseNote(b0, b1, side, moveList.length, phase, from, to, t));
+  pos.slice(0, 1).forEach(x => { notes.push(x.text); tags.push(x.tag); if (!purposeTag) purposeTag = x.tag; });
+  if (notes.length <= 4) notes.push(cmtPhaseNote(b0, b1, side, moveList.length, phase, from, to, t));
   tags.unshift(cmtPhaseName(phase));
 
   const movedUci = uciOf(from, to);
-  const candNote = cmtCandidateNote(b0, side, to, movedUci, ctx);
-  if (candNote) notes.push(candNote);
-  const pvNote = cmtPvNote(b0, b1, movedUci, ctx);
-  if (pvNote) notes.push(pvNote);
-  if (!isCheck && !mate && !capP) {
+  const why = cmtCandidateNote(b0, side, to, movedUci, ctx);
+  const pv = cmtPvNote(b0, b1, movedUci, ctx);
+  if (why && pv) notes.push(why + cmtT("；", ". ") + pv);
+  else if (why) notes.push(why);
+  else if (pv) notes.push(pv);
+  if (!isCheck && !mate && !capP && notes.length < 6) {
     const risk = cmtRiskNote(b1, side);
     if (risk) notes.push(risk);
   }
@@ -1908,198 +2084,31 @@ function describeMove(b0, from, to, side, ctx) {
     const fallback = cmtTag(purposeTag);
     if (!prevTags.includes(fallback)) outTags = [fallback];
   }
-  return { text: notes.filter(Boolean).join(cmtT("。", ". ")) + cmtT("。", "."), tags: outTags, eval: evalV };
+  let finalNotes = notes.filter(Boolean);
+  if (finalNotes.length < 3) {
+    finalNotes.push(cmtT(`这手暂时没有直接吃子或将军，先把${cmtName(p)}放在${cmtFile(to, side)}，保留子力弹性`,
+      `There is no immediate capture or check here; the ${cmtName(p)} settles on ${cmtFile(to, side)} to keep the pieces flexible`));
+  }
+  return { text: finalNotes.slice(0, 6).join(cmtT("。", ". ")) + cmtT("。", "."),
+           tags: outTags, eval: evalV };
 }
 
 function addComment(e) {
-  if (!commentaryOn) return null;
+  if (!commentaryOn) return;
   comments = comments.filter(c => c.ply < e.ply);
   comments.push(e);
   if (comments.length > 80) comments = comments.slice(-80);
   renderComments();
-  return e;
 }
 
 function clearComments() {
   comments = [];
   cmtLastEval = null;
   cmtEvalHistory = [];
-  llmQueue = [];
   renderComments();
 }
 
-/* ================= 可选大模型解说（本地服务代理，默认关闭） ================= */
-function setLlmStatus(text) {
-  const el = document.getElementById("llmStatus");
-  if (el) el.textContent = text || "";
-}
-
-function applyLlmConfig(data) {
-  if (!data || !data.ok) return;
-  llmConfig = {
-    enabled: !!data.enabled,
-    base_url: data.base_url || "",
-    model: data.model || "",
-    has_key: !!data.has_key,
-    api_key_masked: data.api_key_masked || ""
-  };
-  const base = document.getElementById("llmBase");
-  const model = document.getElementById("llmModel");
-  const key = document.getElementById("llmKey");
-  const toggle = document.getElementById("llmToggle");
-  if (base) base.value = llmConfig.base_url;
-  if (model) model.value = llmConfig.model;
-  if (key) {
-    key.value = "";
-    key.placeholder = llmConfig.has_key
-      ? (CMT_EN ? `Saved ${llmConfig.api_key_masked}` : `已保存 ${llmConfig.api_key_masked}`)
-      : (CMT_EN ? "Not saved" : "未保存");
-  }
-  if (toggle) toggle.checked = llmConfig.enabled && llmConfig.has_key;
-  setLlmStatus(llmConfig.enabled
-    ? (CMT_EN ? "LLM commentary is on." : "大模型润色已开启。")
-    : (CMT_EN ? "Off by default — no external requests." : "默认关闭，不会发起外部请求。"));
-}
-
-async function llmPost(path, body, timeoutMs) {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs || 9000);
-  try {
-    const res = await fetch(path, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body || {}),
-      signal: ctrl.signal,
-      cache: "no-store"
-    });
-    let data = {};
-    try { data = await res.json(); } catch (e) {}
-    return { ok: res.ok, status: res.status, data };
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-async function loadLlmConfig() {
-  try {
-    const res = await fetch("/llm_config", { cache: "no-store" });
-    if (!res.ok) throw new Error("config unavailable");
-    applyLlmConfig(await res.json());
-  } catch (e) {
-    setLlmStatus(CMT_EN ? "Local service unavailable; LLM commentary stays off." : "本机服务暂不可用，大模型解说保持关闭。");
-  }
-}
-
-async function saveLlmConfig(enabled) {
-  const base = document.getElementById("llmBase");
-  const model = document.getElementById("llmModel");
-  const key = document.getElementById("llmKey");
-  const body = {
-    enabled: !!enabled,
-    base_url: base ? base.value.trim() : "",
-    model: model ? model.value.trim() : "",
-    api_key: key ? key.value.trim() : ""
-  };
-  try {
-    const r = await llmPost("/llm_config", body, 6000);
-    if (r.ok && r.data && r.data.ok) {
-      applyLlmConfig({ ...r.data, ok: true });
-      llmCache.clear();
-      llmQueue = [];
-      setLlmStatus(r.data.enabled
-        ? (CMT_EN ? "Saved. LLM commentary is on." : "已保存，大模型润色已开启。")
-        : (CMT_EN ? "Saved. LLM commentary is off." : "已保存，大模型润色未开启。"));
-      return true;
-    }
-    setLlmStatus((r.data && r.data.error) || (CMT_EN ? "Save failed." : "保存失败。"));
-    return false;
-  } catch (e) {
-    setLlmStatus(CMT_EN ? "Cannot reach local service." : "无法连接本机服务。");
-    return false;
-  }
-}
-
-async function testLlmConnection() {
-  const base = document.getElementById("llmBase");
-  const model = document.getElementById("llmModel");
-  const key = document.getElementById("llmKey");
-  setLlmStatus(CMT_EN ? "Testing…" : "测试中…");
-  try {
-    const r = await llmPost("/llm_test", {
-      base_url: base ? base.value.trim() : "",
-      model: model ? model.value.trim() : "",
-      api_key: key ? key.value.trim() : ""
-    }, 10000);
-    if (r.ok && r.data && r.data.ok) {
-      setLlmStatus((CMT_EN ? "Connected: " : "连接成功：") + (r.data.model || ""));
-    } else {
-      setLlmStatus((r.data && r.data.error) || (CMT_EN ? "Connection failed." : "连接失败。"));
-    }
-  } catch (e) {
-    setLlmStatus(CMT_EN ? "Connection failed or timed out." : "连接失败或超时。");
-  }
-}
-
-function applyLlmText(entry, text) {
-  if (!entry || !text || !commentaryOn || !llmConfig.enabled) return;
-  if (!comments.includes(entry)) return;
-  if (!entry.textLocal) entry.textLocal = entry.text;
-  entry.text = text;
-  entry.llm = true;
-  renderComments();
-}
-
-function maybeLlmComment(entry, facts) {
-  if (!entry || !commentaryOn || !llmConfig.enabled) return;
-  const key = [facts.fen_after, facts.move_uci, facts.score || "", llmConfig.model].join("|");
-  if (llmCache.has(key)) {
-    applyLlmText(entry, llmCache.get(key));
-    return;
-  }
-  llmQueue = llmQueue.filter(j => j.entry !== entry);
-  llmQueue.push({ entry, facts, key, model: llmConfig.model });
-  if (llmQueue.length > 8) llmQueue = llmQueue.slice(-8);
-  pumpLlmQueue();
-}
-
-async function pumpLlmQueue() {
-  if (llmRunning) return;
-  llmRunning = true;
-  try {
-    while (llmQueue.length) {
-      const job = llmQueue.shift();
-      if (!commentaryOn || !llmConfig.enabled) continue;
-      if (!comments.includes(job.entry)) continue;
-      if (llmCache.has(job.key)) {
-        applyLlmText(job.entry, llmCache.get(job.key));
-        continue;
-      }
-      try {
-        const r = await llmPost("/llm_comment", job.facts, 9000);
-        if (!commentaryOn || !llmConfig.enabled || job.model !== llmConfig.model) continue;
-        if (r.ok && r.data && r.data.ok && r.data.text) {
-          if (llmCache.size >= 100) llmCache.delete(llmCache.keys().next().value);
-          llmCache.set(job.key, r.data.text);
-          applyLlmText(job.entry, r.data.text);
-          llmWarned = false;
-        } else if (!llmWarned) {
-          llmWarned = true;
-          setLlmStatus(CMT_EN ? "LLM unavailable; local commentary kept." : "大模型暂不可用，已回退本地解说。");
-        }
-      } catch (e) {
-        if (!llmWarned) {
-          llmWarned = true;
-          setLlmStatus(CMT_EN ? "LLM timed out; local commentary kept." : "大模型超时，已回退本地解说。");
-        }
-      }
-    }
-  } finally {
-    llmRunning = false;
-    if (llmQueue.length) setTimeout(pumpLlmQueue, 0);
-  }
-}
-
-/* 记录评分基准：同手覆盖、按手数排序；关闭解说时也要记，否则悔棋后基准会跨多手 */
+/* Record the eval baseline: same ply replaces, and it is kept even when commentary is off */
 function cmtRecordEval(ply, v) {
   if (v == null) return;
   cmtEvalHistory = cmtEvalHistory.filter(h => h.ply < ply);
@@ -2140,8 +2149,7 @@ function renderComments() {
   }
   const curPly = reviewPly === null ? moveList.length : reviewPly;
   box.innerHTML = comments.slice(-40).map(c => {
-    const tags = (c.tags || []).map(t => `<span class="cmt-tag">${t}</span>`).join("") +
-      (c.llm ? `<span class="cmt-tag cmt-cloud">${CMT_EN ? "LLM" : "云端"}</span>` : "");
+    const tags = (c.tags || []).map(t => `<span class="cmt-tag">${t}</span>`).join("");
     let ev = "";
     if (c.eval != null) {
       ev = `<div class="cmt-eval">Eval: ${cmtEvalPhrase(c.eval)}`;
@@ -2995,10 +3003,8 @@ function doHumanMove(from, to) {
   const cn = moveToCN(board, from, to);
   const cap = !!board[to];
   const capP = board[to];
-  const fenBefore = boardToFEN(board, humanSide);
   const cmt = commentaryOn ? describeMove(board, from, to, humanSide, {}) : null;
   board = applyMove(board, from, to);
-  const fenAfter = boardToFEN(board, other(humanSide));
   const gaveCheck = kingAttacked(board, other(humanSide));
   const gaveChase = !gaveCheck && isChasing(board, humanSide);
   moveList.push({ from, to, uci: uciOf(from, to), cn, byAI:false, side:humanSide,
@@ -3011,14 +3017,8 @@ function doHumanMove(from, to) {
   render();
   playMoveSound(false, cap);
   document.getElementById("lasthint").textContent = `Last move: you ${cn}`;
-  if (cmt) {
-    const entry = addComment({ ply: moveList.length, byAI: false, side: humanSide, cn,
-                               text: cmt.text, tags: cmt.tags, eval: null });
-    maybeLlmComment(entry, {
-      fen_before: fenBefore, fen_after: fenAfter, move_uci: uciOf(from, to), move_cn: cn,
-      side: humanSide === RED ? "red" : "black", score: "", pv: "", candidates: [], local_text: cmt.text
-    });
-  }
+  if (cmt) addComment({ ply: moveList.length, byAI: false, side: humanSide, cn,
+                        text: cmt.text, tags: cmt.tags, eval: null });
   if (checkGameEnd()) return;
   if (gaveCheck) flashBanner("Check!", "check");
   setStatus(`AI is thinking…`);
@@ -3095,12 +3095,10 @@ function applyAIMove(from, to, suffix, info) {
   const cn = moveToCN(board, from, to);
   const cap = !!board[to];
   const capP = board[to];
-  const fenBefore = boardToFEN(board, aiSide);
   // Commentary must be built before the move: captures / checks / attacked pieces
   // all refer to the pre-move position
   const cmt = commentaryOn ? describeMove(board, from, to, aiSide, info || {}) : null;
   board = applyMove(board, from, to);
-  const fenAfter = boardToFEN(board, humanSide);
   const gaveCheck = kingAttacked(board, humanSide);
   const gaveChase = !gaveCheck && isChasing(board, aiSide);
   moveList.push({ from, to, uci: uciOf(from, to), cn, byAI:true, side:aiSide,
@@ -3113,14 +3111,8 @@ function applyAIMove(from, to, suffix, info) {
   render();
   playMoveSound(true, cap);
   if (cmt) {
-    const entry = addComment({ ply: moveList.length, byAI: true, side: aiSide, cn,
-                               text: cmt.text, tags: cmt.tags, eval: cmt.eval });
-    maybeLlmComment(entry, {
-      fen_before: fenBefore, fen_after: fenAfter, move_uci: uciOf(from, to), move_cn: cn,
-      side: aiSide === RED ? "red" : "black",
-      score: (info && info.score) || "", pv: (info && info.pv) || "",
-      candidates: (info && info.candidates) || [], local_text: cmt.text
-    });
+    addComment({ ply: moveList.length, byAI: true, side: aiSide, cn,
+                 text: cmt.text, tags: cmt.tags, eval: cmt.eval });
   }
   // Baseline is independent of the coach switch; record it even when commentary is off
   const infoEval = info ? cmtEval(info.score) : null;
@@ -3566,28 +3558,6 @@ function paintThemePicker(active) {
     };
   }
   renderComments();
-})();
-(function initLlmSettings() {
-  const toggle = document.getElementById("llmToggle");
-  const save = document.getElementById("llmSave");
-  const test = document.getElementById("llmTest");
-  const base = document.getElementById("llmBase");
-  const model = document.getElementById("llmModel");
-  const key = document.getElementById("llmKey");
-  if (!toggle || !save || !test) return;
-  toggle.onchange = async () => {
-    const want = toggle.checked;
-    if (want && (!base.value.trim() || !model.value.trim() || (!key.value.trim() && !llmConfig.has_key))) {
-      toggle.checked = false;
-      setLlmStatus(CMT_EN ? "Fill Base URL, model and API key first." : "请先填写 Base URL、模型和 API Key。");
-      return;
-    }
-    const ok = await saveLlmConfig(want);
-    if (!ok) toggle.checked = !want;
-  };
-  save.onclick = () => saveLlmConfig(toggle.checked);
-  test.onclick = () => testLlmConnection();
-  loadLlmConfig();
 })();
 /* 设置持久化：Play as / Level / 套路 / 音效（主题与特效各自已有 xq_theme / xq_fx） */
 (function initSettings() {

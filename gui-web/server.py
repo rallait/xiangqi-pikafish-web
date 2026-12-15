@@ -1,11 +1,9 @@
 # -*- coding: utf-8 -*-
 """
 本地中国象棋 AI 桥接服务（Pikafish UCI 引擎 -> 浏览器棋盘）
-仅监听 127.0.0.1。默认完全离线；只有用户在本机开启「大模型解说」后，
-才由本服务向用户配置的 OpenAI 兼容地址转发请求。
+仅监听 127.0.0.1，不访问外网。
 """
 import atexit
-import hashlib
 import json
 import os
 import queue
@@ -15,9 +13,6 @@ import subprocess
 import sys
 import threading
 import time
-import urllib.error
-import urllib.parse
-import urllib.request
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -70,266 +65,6 @@ LEVEL_MIN, LEVEL_MAX = 1, 5
 MOVETIME_MIN, MOVETIME_MAX = 100, 30000
 REQUEST_MAX_BYTES = 1 << 20          # 请求体上限 1MB
 UCI_RE = re.compile(r"^[a-i][0-9][a-i][0-9]$")
-
-# ================= 可选大模型解说（OpenAI 兼容代理） =================
-LLM_TIMEOUT = 8.0
-LLM_CACHE_MAX = 128
-LLM_CONFIG_PATH = os.environ.get("XQ_LLM_CONFIG") or os.path.join(
-    os.path.expanduser("~"), ".xiangqi-pikafish-web-llm.json")
-LLM_CONFIG_LOCK = threading.Lock()
-LLM_CACHE_LOCK = threading.Lock()
-LLM_UPSTREAM_LOCK = threading.Lock()
-LLM_CACHE = {}
-LLM_DEFAULT = {"enabled": False, "base_url": "", "model": "", "api_key": ""}
-
-
-def _clean_text(value, limit):
-    if not isinstance(value, str):
-        return ""
-    return value.replace("\x00", "").strip()[:limit]
-
-
-def mask_api_key(key):
-    """只返回可辨认的掩码，绝不把明文 key 交给前端。"""
-    key = _clean_text(key, 500)
-    if not key:
-        return ""
-    if len(key) <= 8:
-        return "****"
-    return key[:4] + "****" + key[-4:]
-
-
-def _load_llm_config_unlocked():
-    cfg = dict(LLM_DEFAULT)
-    try:
-        with open(LLM_CONFIG_PATH, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        if isinstance(data, dict):
-            if isinstance(data.get("enabled"), bool):
-                cfg["enabled"] = data["enabled"]
-            cfg["base_url"] = _clean_text(data.get("base_url"), 500)
-            cfg["model"] = _clean_text(data.get("model"), 120)
-            cfg["api_key"] = _clean_text(data.get("api_key"), 500)
-    except (OSError, ValueError, TypeError):
-        pass
-    return cfg
-
-
-def load_llm_config():
-    with LLM_CONFIG_LOCK:
-        return _load_llm_config_unlocked()
-
-
-def save_llm_config(cfg):
-    """写入本机配置文件；POSIX 下权限收紧到 600。"""
-    with LLM_CONFIG_LOCK:
-        parent = os.path.dirname(os.path.abspath(LLM_CONFIG_PATH))
-        try:
-            os.makedirs(parent, mode=0o700, exist_ok=True)
-        except OSError:
-            pass
-        tmp = LLM_CONFIG_PATH + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(cfg, f, ensure_ascii=False, indent=2)
-        try:
-            os.chmod(tmp, 0o600)
-        except OSError:
-            pass
-        os.replace(tmp, LLM_CONFIG_PATH)
-        try:
-            os.chmod(LLM_CONFIG_PATH, 0o600)
-        except OSError:
-            pass
-
-
-def public_llm_config(cfg):
-    return {
-        "ok": True,
-        "enabled": bool(cfg.get("enabled")),
-        "base_url": cfg.get("base_url", ""),
-        "model": cfg.get("model", ""),
-        "has_key": bool(cfg.get("api_key")),
-        "api_key_masked": mask_api_key(cfg.get("api_key", "")),
-    }
-
-
-def valid_llm_base_url(url):
-    url = _clean_text(url, 500)
-    if not url:
-        return False
-    try:
-        p = urllib.parse.urlparse(url)
-    except ValueError:
-        return False
-    return p.scheme in ("http", "https") and bool(p.netloc)
-
-
-def llm_chat_url(base_url):
-    base = _clean_text(base_url, 500).rstrip("/")
-    if base.endswith("/chat/completions"):
-        return base
-    return base + "/chat/completions"
-
-
-def _redact(text, secret):
-    text = _clean_text(text, 1800)
-    if secret:
-        text = text.replace(secret, "****")
-    return text
-
-
-def _post_chat(cfg, messages, timeout=None, max_tokens=260, temperature=0.3):
-    key = cfg.get("api_key", "")
-    if not key:
-        raise RuntimeError("尚未配置 API Key")
-    if not valid_llm_base_url(cfg.get("base_url", "")):
-        raise RuntimeError("Base URL 无效，需要 http:// 或 https:// 地址")
-    model = cfg.get("model", "").strip()
-    if not model:
-        raise RuntimeError("尚未配置模型名")
-    payload = {
-        "model": model,
-        "messages": messages,
-        "temperature": temperature,
-        "max_tokens": max_tokens,
-        "stream": False,
-    }
-    req = urllib.request.Request(
-        llm_chat_url(cfg["base_url"]),
-        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
-        headers={
-            "Content-Type": "application/json",
-            "Accept": "application/json",
-            "Authorization": "Bearer " + key,
-            "User-Agent": "xiangqi-pikafish-web/1.0",
-        },
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=timeout or LLM_TIMEOUT) as r:
-            raw = r.read(200000)
-    except urllib.error.HTTPError as e:
-        try:
-            detail = e.read(2000).decode("utf-8", "replace")
-        except Exception:
-            detail = ""
-        raise RuntimeError(_redact("上游 HTTP %s: %s" % (e.code, detail), key))
-    except (urllib.error.URLError, TimeoutError, OSError) as e:
-        reason = getattr(e, "reason", e)
-        raise RuntimeError(_redact("连接失败或超时: %s" % reason, key))
-    try:
-        data = json.loads(raw.decode("utf-8"))
-    except (ValueError, UnicodeDecodeError):
-        raise RuntimeError("上游返回的不是 JSON")
-    choices = data.get("choices") if isinstance(data, dict) else None
-    if not choices:
-        raise RuntimeError("上游未返回 choices")
-    content = choices[0].get("message", {}).get("content")
-    if isinstance(content, list):
-        content = "".join(str(x.get("text", "")) if isinstance(x, dict) else str(x) for x in content)
-    content = _clean_text(content, 1200)
-    if not content:
-        raise RuntimeError("上游未返回解说文本")
-    return content
-
-
-def test_llm_connection(cfg):
-    content = _post_chat(
-        cfg,
-        [{"role": "user", "content": "Reply with OK only."}],
-        timeout=LLM_TIMEOUT,
-        max_tokens=4,
-        temperature=0,
-    )
-    return content[:80]
-
-
-def _sanitize_candidates(value):
-    out = []
-    if not isinstance(value, list):
-        return out
-    for item in value[:5]:
-        if not isinstance(item, dict):
-            continue
-        out.append({
-            "uci": _clean_text(item.get("uci"), 12),
-            "score": _clean_text(item.get("score"), 40),
-            "pv": _clean_text(item.get("pv"), 240),
-        })
-    return out
-
-
-def build_llm_facts(body):
-    lang = "en" if body.get("lang") == "en" else "zh"
-    facts = {
-        "lang": lang,
-        "fen_before": _clean_text(body.get("fen_before"), 160),
-        "fen_after": _clean_text(body.get("fen_after"), 160),
-        "move_uci": _clean_text(body.get("move_uci"), 12),
-        "move_cn": _clean_text(body.get("move_cn"), 40),
-        "side": "black" if body.get("side") == "black" else "red",
-        "score": _clean_text(body.get("score"), 40),
-        "pv": _clean_text(body.get("pv"), 300),
-        "candidates": _sanitize_candidates(body.get("candidates")),
-        "local_text": _clean_text(body.get("local_text"), 1400),
-    }
-    if not facts["fen_after"] or not facts["move_uci"]:
-        raise ValueError("缺少 fen_after 或 move_uci")
-    return facts
-
-
-def _llm_messages(facts):
-    if facts["lang"] == "en":
-        system = (
-            "You are a Chinese chess (xiangqi) commentator. Use ONLY the supplied facts: "
-            "the FEN before/after the move, the move, engine score, principal variation, "
-            "candidates and the existing local commentary. Do not invent or alter any move, "
-            "score, capture, check, threat or number. Rewrite the local commentary into 2-3 "
-            "specific, natural English sentences. No tags, no preamble, no Markdown."
-        )
-    else:
-        system = (
-            "你是中国象棋解说员。只允许使用用户提供的事实：走子前后 FEN、着法、引擎评分、"
-            "主变、候选和本地解说。不得新增或虚构任何着法、评分、吃子、将军、威胁或数字，"
-            "必须保留原有事实与数字。把本地解说润色成 2-3 句具体、自然的中文，"
-            "不要标签堆砌，不要前言后语，不要 Markdown。"
-        )
-    user = json.dumps(facts, ensure_ascii=False, indent=2)
-    return [{"role": "system", "content": system}, {"role": "user", "content": user}]
-
-
-def llm_cache_key(facts, model):
-    raw = json.dumps({
-        "fen_before": facts["fen_before"],
-        "fen_after": facts["fen_after"],
-        "move": facts["move_uci"],
-        "score": facts["score"],
-        "lang": facts["lang"],
-        "model": model,
-    }, ensure_ascii=False, sort_keys=True)
-    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
-
-
-def llm_comment(facts, cfg):
-    model = cfg.get("model", "")
-    key = llm_cache_key(facts, model)
-    with LLM_CACHE_LOCK:
-        cached = LLM_CACHE.get(key)
-    if cached:
-        return cached, True
-    # 串行化上游请求，避免多步同时打到外部服务。
-    with LLM_UPSTREAM_LOCK:
-        with LLM_CACHE_LOCK:
-            cached = LLM_CACHE.get(key)
-        if cached:
-            return cached, True
-        text = _post_chat(cfg, _llm_messages(facts))
-        with LLM_CACHE_LOCK:
-            if len(LLM_CACHE) >= LLM_CACHE_MAX:
-                LLM_CACHE.pop(next(iter(LLM_CACHE)))
-            LLM_CACHE[key] = text
-    return text, False
-
 
 import random
 RNG = random.Random()
@@ -1041,14 +776,11 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(data)
 
     def do_GET(self):
-        if self.path.split("?")[0] == "/llm_config":
-            self._json(public_llm_config(load_llm_config()))
-        elif self.path.split("?")[0] in ("/", "/index.html"):
+        if self.path.split("?")[0] in ("/", "/index.html"):
             path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "index.html")
             with open(path, "rb") as f:
                 data = f.read()
@@ -1105,66 +837,6 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             path = self.path.split("?")[0]
-            if path == "/llm_config":
-                cfg = load_llm_config()
-                if isinstance(body.get("enabled"), bool):
-                    cfg["enabled"] = body["enabled"]
-                for field in ("base_url", "model"):
-                    if isinstance(body.get(field), str):
-                        cfg[field] = _clean_text(body[field], 500 if field == "base_url" else 120)
-                api_key = body.get("api_key")
-                if isinstance(api_key, str):
-                    api_key = api_key.strip()
-                    # 空值或回传的掩码都表示“保持原 key”
-                    if api_key and "*" not in api_key:
-                        cfg["api_key"] = _clean_text(api_key, 500)
-                if cfg["base_url"] and not valid_llm_base_url(cfg["base_url"]):
-                    self._json({"ok": False, "error": "Base URL 需要 http:// 或 https:// 地址"}, 400)
-                    return
-                if cfg["enabled"] and not (cfg["base_url"] and cfg["model"] and cfg["api_key"]):
-                    self._json({"ok": False, "error": "开启前请填写 Base URL、模型和 API Key"}, 400)
-                    return
-                save_llm_config(cfg)
-                self._json(public_llm_config(cfg))
-                return
-            if path == "/llm_test":
-                cfg = load_llm_config()
-                if isinstance(body.get("base_url"), str) and body["base_url"].strip():
-                    cfg["base_url"] = _clean_text(body["base_url"], 500)
-                if isinstance(body.get("model"), str) and body["model"].strip():
-                    cfg["model"] = _clean_text(body["model"], 120)
-                key = body.get("api_key")
-                if isinstance(key, str) and key.strip() and "*" not in key:
-                    cfg["api_key"] = _clean_text(key, 500)
-                if not valid_llm_base_url(cfg["base_url"]):
-                    self._json({"ok": False, "error": "Base URL 需要 http:// 或 https:// 地址"}, 400)
-                    return
-                if not cfg["model"] or not cfg["api_key"]:
-                    self._json({"ok": False, "error": "请先填写模型和 API Key"}, 400)
-                    return
-                try:
-                    reply = test_llm_connection(cfg)
-                except RuntimeError as e:
-                    self._json({"ok": False, "error": _redact(str(e), cfg["api_key"])}, 502)
-                    return
-                self._json({"ok": True, "message": "连接成功", "reply": reply, "model": cfg["model"]})
-                return
-            if path == "/llm_comment":
-                cfg = load_llm_config()
-                if not cfg.get("enabled"):
-                    self._json({"ok": False, "disabled": True, "error": "大模型解说未开启"}, 200)
-                    return
-                try:
-                    facts = build_llm_facts(body)
-                    text, cached = llm_comment(facts, cfg)
-                except ValueError as e:
-                    self._json({"ok": False, "error": str(e)}, 400)
-                    return
-                except RuntimeError as e:
-                    self._json({"ok": False, "error": _redact(str(e), cfg.get("api_key", ""))}, 502)
-                    return
-                self._json({"ok": True, "text": text, "cached": cached, "model": cfg.get("model", "")})
-                return
             # 摆谱导入的局面：前端传基准 FEN，引擎用 position fen 重放，而不是 startpos
             fen = body.get("fen")
             if not isinstance(fen, str) or "/" not in fen or len(fen) > 200:
