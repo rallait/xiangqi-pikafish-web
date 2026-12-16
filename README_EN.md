@@ -18,7 +18,7 @@ Top-tier engine · 51,101-node professional opening book · clickable candidate 
 ![Cyber neon theme](docs/screenshot-cyber.png)
 
 <details>
-<summary>More theme screenshots (8 total)</summary>
+<summary>More theme screenshots (9 total)</summary>
 
 | Sakura | Porcelain |
 |---|---|
@@ -27,8 +27,8 @@ Top-tier engine · 51,101-node professional opening book · clickable candidate 
 | ![Nocturne](docs/screenshot-nocturne.png) | ![Black Gold](docs/screenshot-gold.png) |
 | **Classic Wood** | **Jade** |
 | ![Classic Wood](docs/screenshot-wood.png) | ![Jade](docs/screenshot-jade.png) |
-| **Ink Wash** | |
-| ![Ink Wash](docs/screenshot-ink.png) | |
+| **Ink Wash** | **Forbidden Gilt** |
+| ![Ink Wash](docs/screenshot-ink.png) | ![Forbidden Gilt](docs/screenshot-imperial.png) |
 
 </details>
 
@@ -43,7 +43,7 @@ Top-tier engine · 51,101-node professional opening book · clickable candidate 
 - **Thinking control**: stop the AI at any time; the status line shows live search depth, node count and elapsed time
 - **Plain-language evaluation card**: verdicts like "slight advantage" / "winning" instead of raw centipawns, plus an evaluation bar, per-candidate score bars and Chinese-notation principal variation
 - **Full rule enforcement**: perpetual check / perpetual chase violations, threefold repetition, 60-move draw rule, facing-kings (flying general) constraint
-- **Polished UI**: 8 switchable themes (cyber neon / classic wood / jade / ink wash / porcelain / nocturne / black gold / sakura, `?theme=xxx` URL param supported), sliding move animation, landing ripple shockwave, capture shatter effects, full-screen check/checkmate banners, pulsing ring on the checked king, move-path arrows, captured-piece icons, move sounds
+- **Polished UI**: 9 switchable themes (cyber neon / classic wood / jade / ink wash / porcelain / nocturne / black gold / sakura / forbidden gilt, `?theme=xxx` URL param supported), sliding move animation, landing ripple shockwave, capture shatter effects, full-screen check/checkmate banners, pulsing ring on the checked king, move-path arrows, captured-piece icons, move sounds
 - **Move replay**: click any move in the notation to review that position (current move highlighted, captured pieces follow the reviewed ply); click the board / press Esc / hit "back to live" to return
 - **Opening-repertoire mode**: the AI sticks to a chosen repertoire (Central Cannon, Elephant Opening, etc.) while adapting to your replies
 - **PWA installable**: ships with a web app manifest + service worker — install it as a desktop app from the browser; static assets are cached for instant offline startup
