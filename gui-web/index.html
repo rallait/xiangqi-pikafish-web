@@ -231,6 +231,158 @@
     --score:#e0526b; --score-glow:none;
     --small:#a88a96; --pvs:#8a6472; --tip:#a88a96; --accent:#e0526b;
   }
+  /* ===== 紫禁鎏金：朱漆紫檀 + 多层金嵌 ===== */
+  body[data-theme="imperial"]{
+    --page-bg:
+      radial-gradient(1100px 640px at 72% -8%,#3B120E 0%,transparent 58%),
+      radial-gradient(880px 560px at -6% 108%,#1C1708 0%,transparent 55%),
+      linear-gradient(178deg,#0C0807 0%,#070505 78%);
+    --text:#F0E4C8;
+    --box-bg:linear-gradient(165deg,rgba(45,27,18,.94),rgba(16,10,7,.97) 82%);
+    --box-border:rgba(201,162,39,.42);
+    --box-shadow:0 0 42px rgba(201,162,39,.12),0 26px 64px rgba(0,0,0,.78),
+                 inset 0 0 0 1px rgba(201,162,39,.14),inset 0 1px 0 rgba(255,226,160,.09);
+    --title:#C9B78F; --title-accent:#F0D68A;
+    --title-glow:0 0 12px rgba(240,214,138,.30),0 2px 3px rgba(0,0,0,.6);
+    --svg-shadow:0 12px 32px rgba(0,0,0,.65),0 0 0 1px rgba(201,162,39,.38),0 0 22px rgba(201,162,39,.10);
+    --card-bg:
+      radial-gradient(80% 60% at 20% 0%,rgba(240,214,138,.06),transparent 60%),
+      radial-gradient(60% 50% at 90% 100%,rgba(142,27,18,.09),transparent 65%),
+      linear-gradient(170deg,#261710 0%,#130C08 72%);
+    --card-border:rgba(201,162,39,.28);
+    --card-shadow:0 10px 28px rgba(0,0,0,.58),
+                  inset 0 0 0 1px rgba(201,162,39,.12),
+                  inset 0 1px 0 rgba(255,226,160,.08);
+    --card-head:#E6C15A; --card-head-glow:0 0 8px rgba(230,193,90,.32);
+    --label:#C9B78F;
+    --input-bg:rgba(14,9,6,.92); --input-color:#F2E7CC; --input-border:rgba(201,162,39,.34);
+    --input-focus:#D9B64A; --input-focus-shadow:0 0 0 2.5px rgba(217,182,74,.18),0 0 12px rgba(217,182,74,.22);
+    --btn-bg:linear-gradient(170deg,rgba(48,30,19,.96),rgba(22,13,9,.98));
+    --btn-color:#F2E2BC; --btn-border:#8A6A2A;
+    --btn-hover-border:#E6C15A; --btn-hover-shadow:0 0 14px rgba(230,193,90,.30),0 6px 14px rgba(0,0,0,.52);
+    --primary-bg:linear-gradient(165deg,#9A2115,#5E0F09 78%); --primary-border:#C9A227;
+    --primary-glow:0 0 8px rgba(201,162,39,.35);
+    --primary-shadow:0 0 16px rgba(201,162,39,.24),0 4px 12px rgba(0,0,0,.42);
+    --primary-bg-hover:linear-gradient(165deg,#B0291A,#71140C 78%);
+    --status:#F3E6C8; --em:#E8B24A; --em-glow:0 0 8px rgba(232,178,74,.45);
+    --moves-color:#DCC9A0; --moves-bg:#120C08; --moves-border:rgba(201,162,39,.24);
+    --moves-thumb:#6E4E1E; --moves-strong:#E6C15A; --moves-strong-glow:0 0 6px rgba(230,193,90,.28);
+    --score:#F0D68A; --score-glow:0 0 12px rgba(240,214,138,.40);
+    --small:#A8966E; --pvs:#C9B78F; --tip:#8F7C56; --accent:#D9B64A;
+  }
+  body[data-theme="imperial"]::before{
+    content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;
+    background:radial-gradient(45% 36% at 18% 10%,rgba(240,214,138,.055),transparent 62%),
+               radial-gradient(40% 34% at 84% 88%,rgba(142,27,18,.10),transparent 64%);
+  }
+  body[data-theme="imperial"] .boardbox{position:relative}
+  body[data-theme="imperial"] .boardbox::after{
+    content:"";position:absolute;inset:6px;border:1px solid rgba(201,162,39,.18);
+    border-radius:13px;pointer-events:none;
+  }
+  body[data-theme="imperial"] .card{position:relative}
+  body[data-theme="imperial"] .card::after{
+    content:"";position:absolute;inset:5px;border:1px solid rgba(201,162,39,.13);
+    border-radius:9px;pointer-events:none;
+  }
+  body[data-theme="imperial"] .card h3::before{
+    content:"";flex:0 0 7px;width:7px;height:7px;align-self:center;
+    background:linear-gradient(135deg,#F0D68A,#8A6A2A);
+    box-shadow:inset 0 0 0 1px #5E0F09;transform:rotate(45deg);
+  }
+  .imperial-seal{display:none}
+  body[data-theme="imperial"] .imperial-seal{
+    display:inline-flex;align-items:center;justify-content:center;
+    width:18px;height:18px;margin-left:8px;vertical-align:-3px;
+    border:1px solid #C9A227;border-radius:2px;background:#8E1B12;color:#F0D68A;
+    font:600 12px/1 "STKaiti","KaiTi","FangSong",serif;transform:rotate(-4deg);
+    box-shadow:inset 0 0 0 1px rgba(240,214,138,.35);
+  }
+  body[data-theme="imperial"] button:not(.tchip):not(.set-piece){
+    border:1px solid transparent;
+    background:linear-gradient(170deg,rgba(48,30,19,.98),rgba(22,13,9,.99)) padding-box,
+               linear-gradient(135deg,#6E4E1E,#E6C15A 48%,#6E4E1E) border-box;
+  }
+  body[data-theme="imperial"] button:not(.tchip):not(.set-piece):hover{
+    color:#FFF3D0;
+    background:linear-gradient(170deg,rgba(60,38,23,.99),rgba(28,17,11,.99)) padding-box,
+               linear-gradient(135deg,#8A6A2A,#F0D68A 52%,#8A6A2A) border-box;
+  }
+  body[data-theme="imperial"] button.primary:not(.tchip):not(.set-piece){
+    color:#F8E3AE;text-shadow:0 1px 2px rgba(0,0,0,.55);
+    background:linear-gradient(165deg,#9A2115,#5E0F09 78%) padding-box,
+               linear-gradient(135deg,#8A6A2A,#F0D68A 50%,#8A6A2A) border-box;
+  }
+  body[data-theme="imperial"] button.primary:not(.tchip):not(.set-piece):hover{
+    background:linear-gradient(165deg,#B0291A,#71140C 78%) padding-box,
+               linear-gradient(135deg,#A57B2E,#FFE7A8 52%,#A57B2E) border-box;
+  }
+  body[data-theme="imperial"] button:focus-visible,
+  body[data-theme="imperial"] select:focus-visible,
+  body[data-theme="imperial"] input:focus-visible{outline:2px solid #F0D68A;outline-offset:2px}
+  body[data-theme="imperial"] .comments .cmt{
+    border-left-color:#C9A227;box-shadow:inset 0 0 0 1px rgba(201,162,39,.10);
+  }
+  body[data-theme="imperial"] .comments .cmt.you{border-left-color:#E0604A}
+  body[data-theme="imperial"] .comments .cmt.cur{
+    box-shadow:0 0 0 1px #D9B64A,inset 0 0 0 1px rgba(201,162,39,.14);
+  }
+  body[data-theme="imperial"] .moves .mv.rev{color:#1A100C}
+  body[data-theme="imperial"] .moves .mv.cur{color:#1A100C}
+  body[data-theme="imperial"] .cand.picked{
+    color:#F0D68A;text-decoration:underline dotted rgba(240,214,138,.60);text-underline-offset:3px;
+  }
+  body[data-theme="imperial"] .capR{color:#E0604A}
+  body[data-theme="imperial"] .capB{color:#8FB7A2}
+  body[data-theme="imperial"] .evalbar{border-color:rgba(201,162,39,.34)}
+  body[data-theme="imperial"] #evalfill{
+    background:linear-gradient(90deg,rgba(255,246,214,.06),#C9A227 55%,#F0D68A);
+  }
+  body[data-theme="imperial"] .evalmid{
+    background:rgba(201,162,39,.45);box-shadow:0 0 0 1px rgba(0,0,0,.35);
+  }
+  body[data-theme="imperial"] .set-piece.red{
+    color:#A3150F;background:linear-gradient(160deg,#FFF9EA,#E8D2A6);border-color:#C9A227;
+    box-shadow:inset 0 0 0 1px rgba(201,162,39,.55);
+  }
+  body[data-theme="imperial"] .set-piece.blk{
+    color:#F0D68A;background:linear-gradient(160deg,#2A3A34,#0C1512);border-color:#C9A227;
+    box-shadow:inset 0 0 0 1px rgba(230,193,90,.42);
+  }
+  body[data-theme="imperial"] .set-piece.cur{
+    box-shadow:0 0 0 2px #F0D68A,0 0 10px rgba(240,214,138,.35);
+  }
+  body[data-theme="imperial"] #fxbanner.check span{
+    color:#F4E3B8;
+    text-shadow:0 0 18px rgba(192,57,43,.90),0 0 50px rgba(142,27,18,.80);
+    -webkit-text-stroke-color:rgba(60,12,8,.55);
+  }
+  body[data-theme="imperial"] #fxbanner.mate span{
+    color:#F6D77E;
+    text-shadow:0 0 20px rgba(201,162,39,.90),0 0 70px rgba(201,162,39,.50);
+    -webkit-text-stroke-color:rgba(60,24,8,.55);
+  }
+  body[data-theme="imperial"] .sel{filter:drop-shadow(0 0 5px rgba(255,231,168,.55))}
+  body[data-theme="imperial"] .pc.selp{
+    filter:drop-shadow(0 0 6px rgba(255,231,168,.45)) drop-shadow(0 6px 7px rgba(0,0,0,.40));
+  }
+  body[data-theme="imperial"] .ripple{
+    stroke-dasharray:1 5;stroke-linecap:round;filter:drop-shadow(0 0 4px rgba(230,193,90,.50));
+  }
+  body[data-theme="imperial"] .ripple.r2{stroke-dasharray:10 4;stroke-width:1.2;opacity:.80}
+  body.theme-swap .boardbox{position:relative}
+  body.theme-swap .boardbox::before{
+    content:"";position:absolute;inset:0;border-radius:18px;pointer-events:none;z-index:2;
+    background:radial-gradient(120% 90% at 50% 0%,rgba(240,214,138,.16),transparent 62%);
+    animation:gildFade .45s ease-out forwards;
+  }
+  @keyframes gildFade{0%{opacity:0}35%{opacity:1}100%{opacity:0}}
+  .fxtra.gilt{animation:giltfx .6s ease-out forwards}
+  @keyframes giltfx{
+    0%{opacity:.85;transform:translate(0,0) scale(1)}
+    100%{opacity:0;transform:translate(var(--dx),var(--dy)) scale(.2)}
+  }
+  @media (max-width:420px){#board .deco-band{display:none}}
   *{box-sizing:border-box}
   body{margin:0;background:var(--page-bg);color:var(--text);
        font-family:"Microsoft YaHei","PingFang SC",sans-serif;min-height:100vh}
@@ -358,7 +510,14 @@
   /* ---- FX 强度三档 ---- */
   body[data-fx="off"] .ripple,
   body[data-fx="off"] .chkpulse,
-  body[data-fx="off"] .fxtra{ display:none !important }
+  body[data-fx="off"] .chkspin,
+  body[data-fx="off"] .chksoft,
+  body[data-fx="off"] .chkglow,
+  body[data-fx="off"] .fxtra,
+  body[data-fx="off"] .lastmove-pulse,
+  body[data-fx="off"] .shard,
+  body[data-fx="off"] .capghost{ display:none !important }
+  body[data-fx="off"] .pc.slide{transition:none}
   body[data-fx="low"] .ripple{ animation-duration:.35s }
   body[data-fx="low"] .ripple.r2{ animation-duration:.45s; animation-delay:.08s }
   body[data-fx="low"] .chkpulse{ animation-duration:1.6s; animation-iteration-count:1 }
@@ -481,7 +640,7 @@
   #pieceMenu button.danger{color:#e0564a;border-color:#c94636}
 
   /* ===== 主题色卡选择器 ===== */
-  .theme-grid{display:grid;grid-template-columns:repeat(8,1fr);gap:5px}
+  .theme-grid{display:grid;grid-template-columns:repeat(9,1fr);gap:5px}
   .tchip{position:relative;width:100%;aspect-ratio:1/1;padding:0;border:0;background:none;
          box-shadow:none;border-radius:50%;cursor:pointer;
          transition:transform .16s ease}
@@ -586,14 +745,16 @@
     .panel{width:100%;max-width:100%;box-sizing:border-box}
     .card{box-sizing:border-box}
     .title{font-size:13px;margin-bottom:8px}
-    .theme-grid{grid-template-columns:repeat(8,1fr)}
+    .theme-grid{grid-template-columns:repeat(5,1fr);gap:8px}
     .row.btns button{flex:1 1 30%;padding:8px 4px;font-size:12px}
     .setgroup>summary{padding:11px 12px}
     .setgroup>*:not(summary){margin:0 12px}
   }
   @media (prefers-reduced-motion:reduce){
-    .hint,#board,.boardbox{animation:none!important}
-    .pc{transition:none}
+    .hint,#board,.boardbox,.ripple,.ripple.r2,.fxtra,.chkpulse,
+    .chkspin,.chksoft,.chkglow,.lastmove-pulse,.shard,.capghost{animation:none!important}
+    .pc,.pc.slide{transition:none!important}
+    body.theme-swap .boardbox::before{display:none!important}
   }
 </style>
 </head>
@@ -601,7 +762,7 @@
 <div id="fxbanner"></div>
 <div class="wrap">
   <div class="boardbox">
-    <p class="title"><b>中国象棋</b> · Pikafish 2026-09-06 · 本地离线</p>
+    <p class="title"><b>中国象棋</b> · Pikafish 2026-09-06 · 本地离线<span class="imperial-seal" aria-hidden="true">御</span></p>
     <svg id="board" width="560" height="620" viewBox="0 0 560 620"></svg>
     <div class="setup-hint">摆谱模式：点棋子工具 → 点格放置；右键空格=放子；右键棋子=删除；拖动=移动。<kbd>E</kbd>清 <kbd>N</kbd>开局 <kbd>S</kbd>开始</div>
     <div class="captured">
@@ -2362,18 +2523,57 @@ const THEMES = {
     ai:"#6b4a5e", human:"#e0526b",
     aiBadge:"rgba(250,240,244,.95)", humanBadge:"rgba(252,235,240,.95)", badgeGlow:false,
     fx:{rippleExtra:"petals",chkClass:"chksoft",chkStroke:"#c23a52",chkGlow:"drop-shadow(0 0 6px #c23a52)"}
+  },
+  imperial: {
+    wood:[[0,"#3B1813"],[0.45,"#2E110D"],[0.8,"#220C09"],[1,"#190807"]],
+    pgr:[[0,"#FFF9EA"],[0.55,"#F3E3C0"],[1,"#DCC08A"]],
+    pgb:[[0,"#2A3A34"],[0.55,"#192622"],[1,"#0C1512"]],
+    inner:"rgba(201,162,39,.28)", grid:"#8F6C33", frame:"#C9A227",
+    river:"#E6C15A", riverGlow:"0 0 8px rgba(201,162,39,.45)",
+    shadow:"rgba(0,0,0,.62)",
+    redStroke:"#8E1B12", blkStroke:"#C9A227",
+    redInner:"rgba(201,162,39,.62)", blkInner:"rgba(230,193,90,.48)",
+    redRing:"#C9A227", pieceCloud:"#C9A227",
+    redText:"#A3150F", blkText:"#F0D68A",
+    redGlow:"", blkGlow:"text-shadow:0 0 6px rgba(240,214,138,.25)",
+    textStroke:"rgba(0,0,0,.35)",
+    sel:"#FFE7A8", hintDot:"rgba(255,231,168,.62)", hintOcc:"rgba(192,57,43,.18)", hintOccStroke:"#E0604A",
+    lastFill:"rgba(201,162,39,.12)", lastStroke:"#D9B64A",
+    ai:"#D9B64A", human:"#E0604A",
+    aiBadge:"rgba(28,18,8,.95)", humanBadge:"rgba(45,10,8,.95)", badgeGlow:true,
+    fx:{rippleExtra:"gilt",chkClass:"chksoft",chkStroke:"#E8422E",chkGlow:"drop-shadow(0 0 7px rgba(232,66,46,.55))"},
+    grainStroke:"#E6C15A", grainOp:.035,
+    coordRed:"#E0604A", coordBlk:"#C9A227",
+    gloss:"rgba(255,246,214,.30)", glossOp:.10,
+    themeColor:"#0B0807",
+    swatchRed:"#FFF9EA", swatchBlk:"#C9A227",
+    deco:{
+      texture:"goldDust", border:"huiwen", corner:"ruyi", river:"cloud",
+      seal:{bg:"#8E1B12",stroke:"#C9A227",text:"#F0D68A"}
+    }
   }
 };
 let TH = THEMES.cyber;
 let FX_LEVEL = "high";  // "off" | "low" | "high"
 
 function applyTheme(key) {
+  const prev = document.body.dataset.theme;
   TH = THEMES[key] || THEMES.cyber;
   document.body.dataset.theme = key;
   // 评估条 / 走势图跟随主题配色（评估以 AI 方为「我方」参考视角）
   document.body.style.setProperty("--eval-adv", TH.ai);
   document.body.style.setProperty("--eval-dis", TH.human);
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.content = TH.themeColor || "#0c1128";
   try { localStorage.setItem("xq_theme", key); } catch (e) {}
+  if (prev && prev !== key && FX_LEVEL !== "off" &&
+      !(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches)) {
+    document.body.classList.remove("theme-swap");
+    void document.body.offsetWidth;
+    document.body.classList.add("theme-swap");
+    clearTimeout(applyTheme._t);
+    applyTheme._t = setTimeout(() => document.body.classList.remove("theme-swap"), 460);
+  }
   drawBoardBase();
   render();
   if (typeof drawEvalTrend === "function") drawEvalTrend();
@@ -2411,7 +2611,8 @@ function drawBoardBase() {
   svg.appendChild(defs);
   svg.appendChild(el("rect", { x:0, y:0, width:560, height:620, fill:"url(#wood)", rx:8 }));
   // 木纹：确定性波纹线，换主题时重绘不会闪
-  const grain = el("g", { fill:"none", stroke:TH.frame, "stroke-width":1, opacity:.07 });
+  const grain = el("g", { fill:"none", stroke:TH.grainStroke || TH.frame, "stroke-width":1,
+                          opacity:TH.grainOp ?? .07 });
   let seed = 20261105;
   const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
   for (let i = 0; i < 15; i++) {
@@ -2422,6 +2623,7 @@ function drawBoardBase() {
     grain.appendChild(el("polyline", { points: pts.join(" ") }));
   }
   svg.appendChild(grain);
+  drawImperialTexture();
   svg.appendChild(el("rect", { x:6, y:6, width:548, height:608, fill:"none",
                                stroke:TH.inner, "stroke-width":1, rx:5 }));
   const g = el("g", { stroke:TH.grid, "stroke-width":1.6, fill:"none" });
@@ -2459,8 +2661,8 @@ function drawBoardBase() {
   svg.appendChild(g2);
   // 路数坐标：贴上下边缘外侧，按各自视角编号（红方在下时从左到右 9→1）
   const redBottom = !flipped;
-  const bottomCol = redBottom ? TH.redStroke : TH.blkStroke;
-  const topCol = redBottom ? TH.blkStroke : TH.redStroke;
+  const bottomCol = redBottom ? (TH.coordRed || TH.redStroke) : (TH.coordBlk || TH.blkStroke);
+  const topCol = redBottom ? (TH.coordBlk || TH.blkStroke) : (TH.coordRed || TH.redStroke);
   for (let j = 0; j < 9; j++) {
     const x = M + j * CELL;
     const tb = el("text", { x, y:616, "font-size":10, fill:bottomCol,
@@ -2476,6 +2678,8 @@ function drawBoardBase() {
                                fill:"none", stroke:TH.frame, "stroke-width":3.2, rx:4 }));
   svg.appendChild(el("rect", { x:px(0)-14, y:py(9)-14, width:8*CELL+28, height:9*CELL+28,
                                fill:"none", stroke:TH.frame, "stroke-width":1, rx:6, opacity:.45 }));
+  drawImperialBorder();
+  drawImperialRiver();
   // 楚河汉界（放在河界正中，而不是压在红方阵地）
   const riverY = (py(4) + py(5)) / 2 + 9;
   const rstyle = (TH.riverGlow ? "text-shadow:" + TH.riverGlow + ";" : "") +
@@ -2487,15 +2691,130 @@ function drawBoardBase() {
                            "text-anchor":"middle", "letter-spacing":7, style:rstyle });
   tr2.textContent = "汉 界";
   svg.appendChild(tr1); svg.appendChild(tr2);
-  // 中央小印章
+  // 中央小印章：帝国主题为朱底金字双线
   const seal = el("g", { transform:`translate(${px(4)},${riverY - 15}) rotate(-7)` });
+  const sd = TH.deco && TH.deco.seal;
   seal.appendChild(el("rect", { x:-13, y:-13, width:26, height:26, rx:3,
-    fill:"none", stroke:TH.frame, "stroke-width":1.4, opacity:.55 }));
+    fill:sd ? sd.bg : "none", stroke:sd ? sd.stroke : TH.frame,
+    "stroke-width":1.4, opacity:sd ? .92 : .55 }));
+  if (sd) {
+    seal.appendChild(el("rect", { x:-10, y:-10, width:20, height:20, rx:2,
+      fill:"none", stroke:sd.stroke, "stroke-width":.7, opacity:.62 }));
+  }
   const st = el("text", { x:0, y:6, "text-anchor":"middle", "font-size":16,
-    fill:TH.frame, opacity:.75, "font-family":'"KaiTi","STKaiti",serif' });
+    fill:sd ? sd.text : TH.frame, opacity:sd ? .95 : .75,
+    "font-family":'"KaiTi","STKaiti",serif' });
   st.textContent = "弈";
   seal.appendChild(st);
   svg.appendChild(seal);
+}
+
+/* ---- 紫禁鎏金：绢丝/洒金、回纹+云雷、如意龙鳞角饰、河界云龙水波 ---- */
+function drawImperialTexture() {
+  if (!TH.deco || TH.deco.texture !== "goldDust") return;
+  const g = el("g", { class:"deco deco-texture", "pointer-events":"none", "aria-hidden":"true" });
+  let seed = 20261216;
+  const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+  for (let i = 0; i < 24; i++) {
+    const y = 10 + rnd() * 600;
+    g.appendChild(el("line", {
+      x1: 6 + rnd() * 18, y1: y, x2: 554 - rnd() * 18, y2: y + (rnd() - .5) * 2,
+      stroke: "#E6C15A", "stroke-width": .6, opacity: (.015 + rnd() * .02).toFixed(3)
+    }));
+  }
+  for (let i = 0; i < 36; i++) {
+    g.appendChild(el("circle", {
+      cx: 8 + rnd() * 544, cy: 8 + rnd() * 604,
+      r: (.5 + rnd() * .9).toFixed(2), fill: "#F0D68A",
+      opacity: (.04 + rnd() * .06).toFixed(3)
+    }));
+  }
+  svg.appendChild(g);
+}
+
+function drawImperialBorder() {
+  if (!TH.deco || TH.deco.border !== "huiwen") return;
+  const defs = svg.querySelector("defs");
+  const dHui = "M0 5h2.5V1h6v3H5v1h11";
+  const dLei = "M0 5h2V1h6v3H4v1h4M9 1h3v4H9z";
+
+  const ph = el("pattern", { id:"emperorHuiH", width:14, height:6, patternUnits:"userSpaceOnUse" });
+  ph.appendChild(el("path", { d:dHui, fill:"none", stroke:"#C9A227", "stroke-width":.9, opacity:.55 }));
+  defs.appendChild(ph);
+  const pv = el("pattern", { id:"emperorHuiV", width:14, height:6, patternUnits:"userSpaceOnUse",
+                             patternTransform:"rotate(90)" });
+  pv.appendChild(el("path", { d:dHui, fill:"none", stroke:"#C9A227", "stroke-width":.9, opacity:.55 }));
+  defs.appendChild(pv);
+
+  const ph2 = el("pattern", { id:"emperorLeiH", width:12, height:6, patternUnits:"userSpaceOnUse" });
+  ph2.appendChild(el("path", { d:dLei, fill:"none", stroke:"#E6C15A", "stroke-width":.8, opacity:.42 }));
+  defs.appendChild(ph2);
+  const pv2 = el("pattern", { id:"emperorLeiV", width:12, height:6, patternUnits:"userSpaceOnUse",
+                              patternTransform:"rotate(90)" });
+  pv2.appendChild(el("path", { d:dLei, fill:"none", stroke:"#E6C15A", "stroke-width":.8, opacity:.42 }));
+  defs.appendChild(pv2);
+
+  const g = el("g", { class:"deco deco-band", "pointer-events":"none", "aria-hidden":"true" });
+  // 上层回纹
+  g.appendChild(el("rect", { x:28, y:13, width:504, height:6, fill:"url(#emperorHuiH)" }));
+  g.appendChild(el("rect", { x:28, y:596, width:504, height:6, fill:"url(#emperorHuiH)" }));
+  g.appendChild(el("rect", { x:14, y:28, width:6, height:564, fill:"url(#emperorHuiV)" }));
+  g.appendChild(el("rect", { x:540, y:28, width:6, height:564, fill:"url(#emperorHuiV)" }));
+  // 下层云雷
+  g.appendChild(el("rect", { x:28, y:20, width:504, height:5, fill:"url(#emperorLeiH)" }));
+  g.appendChild(el("rect", { x:28, y:587, width:504, height:5, fill:"url(#emperorLeiH)" }));
+  g.appendChild(el("rect", { x:21, y:28, width:5, height:564, fill:"url(#emperorLeiV)" }));
+  g.appendChild(el("rect", { x:535, y:28, width:5, height:564, fill:"url(#emperorLeiV)" }));
+  // 内层金 hairline
+  g.appendChild(el("rect", { x:34, y:34, width:492, height:552, fill:"none",
+                             stroke:"#C9A227", "stroke-width":.8, opacity:.28, rx:3 }));
+  svg.appendChild(g);
+
+  const main = "M2 24V9.5A7.5 7.5 0 0 1 9.5 2H24" +
+               "M2 18h6.5A6.5 6.5 0 0 0 15 11.5V5a3 3 0 0 1 3-3h6" +
+               "M9 24v-5.5A5.5 5.5 0 0 1 14.5 13H20a3 3 0 0 0 3-3V4";
+  const curl = "M6 21c0-5 4-9 9-9 3.5 0 6 2.5 6 5.5S18.5 23 15.5 23" +
+               "c-2 0-3.5-1.5-3.5-3.2 0-1.4 1.1-2.5 2.5-2.5";
+  const cg = el("g", { class:"deco deco-corner", "pointer-events":"none", "aria-hidden":"true",
+                       fill:"none", stroke:"#C9A227", "stroke-linecap":"round" });
+  for (const [tx, ty, sx, sy] of [[0,0,1,1],[560,0,-1,1],[0,620,1,-1],[560,620,-1,-1]]) {
+    const c = el("g", { transform:`translate(${tx},${ty}) scale(${sx},${sy})` });
+    c.appendChild(el("path", { d:main, "stroke-width":1.15, opacity:.78,
+      "vector-effect":"non-scaling-stroke" }));
+    c.appendChild(el("path", { d:curl, "stroke-width":.8, opacity:.55,
+      "vector-effect":"non-scaling-stroke" }));
+    for (const [cx, cy] of [[17,17],[20,20],[23,23]]) {
+      c.appendChild(el("circle", { cx, cy, r:1.15, "stroke-width":.6, opacity:.55,
+        "vector-effect":"non-scaling-stroke" }));
+    }
+    cg.appendChild(c);
+  }
+  svg.appendChild(cg);
+}
+
+function drawImperialRiver() {
+  if (!TH.deco || TH.deco.river !== "cloud") return;
+  const g = el("g", { class:"deco deco-river", "pointer-events":"none", "aria-hidden":"true",
+                       fill:"none", stroke:"#C9A227", "stroke-linecap":"round" });
+  const wave = (y, amp, op) => {
+    const pts = [];
+    for (let x = px(0); x <= px(8); x += 8) {
+      pts.push(`${x},${(y + Math.sin(x / 23) * amp).toFixed(1)}`);
+    }
+    g.appendChild(el("polyline", { points:pts.join(" "), "stroke-width":.7, opacity:op }));
+  };
+  wave(288, 2.2, .12);
+  wave(310, 3.0, .10);
+  wave(332, 1.8, .11);
+  const cloud = "M-16 8c8-12 22-14 30-4 5 6 3 14-4 15-5 1-9-3-7-7 2-3 6-2 7 1";
+  const curl = "M-5 13c3-4 8-5 11-2 2 2 1 5-1 6";
+  for (const [x, s] of [[225, 1], [335, -1]]) {
+    g.appendChild(el("path", { d:cloud, transform:`translate(${x},312) scale(${s},1)`,
+      "stroke-width":1.1, opacity:.34 }));
+    g.appendChild(el("path", { d:curl, transform:`translate(${x},312) scale(${s},1)`,
+      "stroke-width":.7, opacity:.24 }));
+  }
+  svg.appendChild(g);
 }
 
 function drawLastMove() {
@@ -2560,6 +2879,8 @@ function drawPieces() {
   drawLastMove();
   const live = reviewPly === null && !previewActive;   // 预演/回看时隐藏可走点与将军脉冲
   const bd = viewBoard();
+  const gloss = TH.gloss || "rgba(255,255,255,.22)";
+  const glossOp = TH.glossOp ?? .13;
   for (let i = 0; i < 90; i++) {
     const p = bd[i];
     if (!p) continue;
@@ -2572,9 +2893,14 @@ function drawPieces() {
     g.appendChild(el("circle", { cx:px(c), cy:py(r), r:R,
       fill:red ? "url(#pgr)" : "url(#pgb)",
       stroke:red ? TH.redStroke : TH.blkStroke, "stroke-width":2.6 }));
+    // 红方外圈再加一道金环（象牙 + 金嵌）
+    if (red && TH.redRing) {
+      g.appendChild(el("circle", { cx:px(c), cy:py(r), r:R-2.4,
+        fill:"none", stroke:TH.redRing, "stroke-width":1.1, opacity:.90 }));
+    }
     // 外圈高光：光从上沿打到边缘
     g.appendChild(el("circle", { cx:px(c), cy:py(r), r:R-1.2,
-      fill:"none", stroke:"rgba(255,255,255,.22)", "stroke-width":1.4 }));
+      fill:"none", stroke:gloss, "stroke-width":1.4 }));
     // 内圈雕刻线
     g.appendChild(el("circle", { cx:px(c), cy:py(r), r:R-5,
       fill:"none", stroke:red ? TH.redInner : TH.blkInner,
@@ -2583,9 +2909,18 @@ function drawPieces() {
     g.appendChild(el("circle", { cx:px(c), cy:py(r), r:R-9,
       fill:"none", stroke:red ? TH.redInner : TH.blkInner,
       "stroke-width":.9, opacity:.30 }));
+    // 细刻云纹：只走上下边缘，避开中央棋子字
+    if (TH.pieceCloud) {
+      const cg = el("g", { fill:"none", stroke:TH.pieceCloud, "stroke-width":.75,
+        opacity:.42, "pointer-events":"none" });
+      const cd = "M-6 0q3 -2 6 0q3 2 6 0";
+      cg.appendChild(el("path", { d:cd, transform:`translate(${px(c)},${py(r)-21})` }));
+      cg.appendChild(el("path", { d:cd, transform:`translate(${px(c)},${py(r)+21})` }));
+      g.appendChild(cg);
+    }
     // 顶部镜面高光
     g.appendChild(el("ellipse", { cx:px(c)-R*0.32, cy:py(r)-R*0.46, rx:R*0.40, ry:R*0.22,
-      fill:"#fff", opacity:.13, "pointer-events":"none" }));
+      fill:"#fff", opacity:glossOp, "pointer-events":"none" }));
     const t = el("text", { x:px(c), y:py(r)+9, "text-anchor":"middle", "font-size":28,
       "font-family":'"KaiTi","Microsoft YaHei",serif',
       "font-weight":700, fill:red ? TH.redText : TH.blkText,
@@ -2715,6 +3050,15 @@ function addRippleExtras(g, type, cx, cy, main, r2, op) {
       g.appendChild(el("circle", { class:"fxtra splash",
         cx: cx + Math.cos(ang)*d, cy: cy + Math.sin(ang)*d, r:3+Math.random()*2,
         fill:main, style:`opacity:${op*0.5}` }));
+    }
+  } else if (type === "gilt") {
+    // 6 粒金屑沿六方向散开，克制、短促
+    for (let k = 0; k < 6; k++) {
+      const ang = -Math.PI / 2 + k * Math.PI / 3;
+      const d = 16 + (k % 3) * 5;
+      g.appendChild(el("circle", { class:"fxtra gilt", cx, cy, r:1.8, fill:"#F0D68A",
+        "stroke-width":0,
+        style:`opacity:${op};--dx:${(Math.cos(ang)*d).toFixed(1)}px;--dy:${(Math.sin(ang)*d).toFixed(1)}px` }));
     }
   }
 }
@@ -3006,7 +3350,8 @@ svg.addEventListener("click", ev => {
   if (setupMode || analyzing || !board.length || thinking || gameOver) return;
   if (turn !== humanSide) return;
   const rect = svg.getBoundingClientRect();
-  const x = ev.clientX - rect.left, y = ev.clientY - rect.top;
+  const x = (ev.clientX - rect.left) * 560 / rect.width;
+  const y = (ev.clientY - rect.top) * 620 / rect.height;
   let c = Math.round((x - M) / CELL), r = Math.round((9 - (y - M) / CELL));
   if (c < 0 || c > 8 || r < 0 || r > 9) return;
   if (flipped) { c = 8 - c; r = 9 - r; }   // 屏幕位置 → 实际棋盘坐标
@@ -3738,7 +4083,8 @@ resetBoard();
 render();
 const THEME_NAMES = {
   cyber:"赛博霓虹", wood:"经典木纹", jade:"墨玉青金", ink:"水墨宣纸",
-  porcelain:"青花瓷韵", nocturne:"暗夜紫罗", gold:"曜石黑金", sakura:"樱花粉雪"
+  porcelain:"青花瓷韵", nocturne:"暗夜紫罗", gold:"曜石黑金", sakura:"樱花粉雪",
+  imperial:"紫禁鎏金"
 };
 
 /* 用主题自己的木色渐变做色卡预览，红黑两枚小圆点代表棋子 */
@@ -3748,10 +4094,10 @@ function paintThemePicker(active) {
   grid.innerHTML = Object.keys(THEME_NAMES).filter(k => THEMES[k]).map(k => {
     const t = THEMES[k];
     const bg = t.wood.map(([o, c]) => `${c} ${Math.round(o * 100)}%`).join(",");
-    return `<button type="button" class="tchip${k === active ? " on" : ""}" data-theme="${k}" title="切换到 ${THEME_NAMES[k]}">` +
+    return `<button type="button" class="tchip${k === active ? " on" : ""}" data-theme="${k}" aria-pressed="${k === active}" title="切换到 ${THEME_NAMES[k]}">` +
       `<span class="tprev" style="background:linear-gradient(150deg,${bg})">` +
-      `<i class="pr" style="background:${t.redStroke}"></i>` +
-      `<i class="pb" style="background:${t.blkStroke}"></i></span>` +
+      `<i class="pr" style="background:${t.swatchRed || t.redStroke}"></i>` +
+      `<i class="pb" style="background:${t.swatchBlk || t.blkStroke}"></i></span>` +
       `<span class="tname">${THEME_NAMES[k]}</span></button>`;
   }).join("");
   const cap = document.getElementById("themeName");
@@ -3838,7 +4184,7 @@ function paintThemePicker(active) {
 })();
 fetch("/health").then(r => r.json()).then(h => {
   if (h.ok) document.querySelector(".title").innerHTML =
-    `<b>中国象棋</b> · ${h.engine} · 本地离线 · ${h.threads}线程/${h.hash}MB哈希`;
+    `<b>中国象棋</b> · ${h.engine} · 本地离线 · ${h.threads}线程/${h.hash}MB哈希<span class="imperial-seal" aria-hidden="true">御</span>`;
 }).catch(() => {});
 // PWA：注册 service worker（localhost 属 secure context，可离线缓存静态资源）
 if ("serviceWorker" in navigator)
@@ -4236,7 +4582,8 @@ document.addEventListener("pointerup", ev => {
 /* ---------- 复用工具：从鼠标事件算格子坐标 ---------- */
 function cellFromEvent(ev) {
   const rect = svg.getBoundingClientRect();
-  const x = ev.clientX - rect.left, y = ev.clientY - rect.top;
+  const x = (ev.clientX - rect.left) * 560 / rect.width;
+  const y = (ev.clientY - rect.top) * 620 / rect.height;
   let c = Math.round((x - M) / CELL), r = Math.round((9 - (y - M) / CELL));
   if (flipped) { c = 8 - c; r = 9 - r; }
   if (c < 0 || c > 8 || r < 0 || r > 9) return { c: -1, r: -1 };
