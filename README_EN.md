@@ -37,6 +37,8 @@ Top-tier engine · 51,101-node professional opening book · clickable candidate 
 - **Strong engine**: Pikafish 2026-09-06, threads and hash adapt to CPU/memory (capped at 8 threads / 512MB), five difficulty levels (default: 2s/move; thinking time scales up as the game deepens; the beginner level uses engine strength limiting rather than only a shorter search)
 - **Professional opening book**: a 51,101-node tree translated from Eleeye's `BOOK.DAT`, weighted by real professional game statistics — zero-latency master-level openings
 - **Clickable candidate moves**: every AI move shows its top-3 candidates (Chinese notation + score + score bar + follow-up lines); **click any candidate to make the AI play that move instead**
+- **AI coaching**: every move by either side gets 3–6 sentences — what the move does → its purpose and threat → the follow-up line and risk; recognizes 12 tactical patterns (horse-behind-cannon, double cannon, smothered palace mate, double-rook net, check with gain, pin, discovered check, double attack, winning trade, loose piece under attack, checkmate and check); can be switched off and only reuses the existing score / principal variation / candidates, with no extra engine request
+- **AI preview**: in the coach card, hit **AI preview** and choose **3 / 5 moves** to replay the engine's main line step by step on the board (slide animation + start/end highlights + “AI expects…” captions); nothing is actually played, finishing or cancelling, a new game, undo or setup restores the previous position, and moves are locked during the preview
 - **Manual position setup**: drop, right-click to add/remove, drag pieces anywhere, keyboard shortcuts (E clear / N start position / S play / Esc exit) and FEN import; usable mid-game, with "I play" and "who moves first" selectors — the engine then plays straight from that position with no book or repertoire
 - **Thinking control**: stop the AI at any time; the status line shows live search depth, node count and elapsed time
 - **Plain-language evaluation card**: verdicts like "slight advantage" / "winning" instead of raw centipawns, plus an evaluation bar, per-candidate score bars and Chinese-notation principal variation
@@ -46,6 +48,27 @@ Top-tier engine · 51,101-node professional opening book · clickable candidate 
 - **Opening-repertoire mode**: the AI sticks to a chosen repertoire (Central Cannon, Elephant Opening, etc.) while adapting to your replies
 - **PWA installable**: ships with a web app manifest + service worker — install it as a desktop app from the browser; static assets are cached for instant offline startup
 - **English UI**: `gui-web/index-en.html` is a full English interface (piece glyphs and Chinese notation kept); just open `/index-en.html`
+
+## AI Coaching and AI Preview
+
+### AI coaching (the “AI Coach” card on the right)
+
+- **Move-by-move explanations**: every move by you or the AI gets 3–6 sentences — what the move does → its purpose and threat → the follow-up line and risk; sentence patterns rotate so consecutive moves do not read from one template.
+- **12 tactical patterns**: horse-behind-cannon, double cannon, smothered palace mate, double-rook net, check with gain, pin, discovered check, double attack, winning trade, loose piece under attack, checkmate and check. Detection only uses the positions before/after the move, legal moves and check/attack relations — it prefers missing a motif over reporting a false one.
+- **Principal variation and candidates**: the `pv` and MultiPV candidates already returned for that move explain where the next 1–2 moves lead and why this move was chosen over the runner-up.
+- **Toggleable**: untick **On** in the card header to stop generating text; undo removes the commentary for the undone moves, and a new game or a setup position clears it.
+- **No extra cost**: only consumes the score, principal variation and candidates from the search that has already run — no additional engine request and no network access.
+
+> **Where the opening book ends and the engine begins**: when the AI move comes from the professional opening book, that move has no engine score or PV attached (the book only stores moves and professional weights). The coach therefore focuses on book intent, the position and tactics; engine score changes and principal variations appear once play leaves the book and the engine selects the move.
+
+### AI preview (inside the coach card)
+
+- **Where**: the **AI preview** button in the AI Coach card, with a **3 / 5 moves** selector next to it.
+- **Show, don’t play**: one click runs a single analysis of the current position, takes only the engine’s main line, and replays the next 3 or 5 moves on the board. No move is actually made and the game result is untouched.
+- **What you see**: every step has a sliding move animation and start/end highlights, with a caption such as “AI expects: move 2, Black h9→g7”.
+- **Restore anytime**: finishing the demo, clicking the button again, clicking the board, pressing Esc, starting a new game, undoing, opening setup or hitting Analyze all restore the exact pre-preview state — board, FEN, side to move, move list, commentary, evaluation panel (score / depth / nodes / elapsed) and button states.
+- **Locked while running**: you cannot move or switch candidates during the preview; if the engine fails or the main line is shorter than the selected depth, the app explains why and leaves the position unchanged.
+- **Relationship to the opening book**: preview always asks the engine, so an engine line can appear even during the opening; it is only a demonstration, never changes the book’s choice and never plays the move for you.
 
 ## Quick Start (Windows)
 
