@@ -560,22 +560,61 @@ class BadRequest(Exception):
         return {"ok": False, "code": self.code, "error": self.message, **self.extra}
 
 
+FEN_SEGMENTS = 6          # 棋盘 走子方 易位 过路兵 半回合 回合数
+
+
 def check_fen(body):
-    """校验请求里的摆谱 FEN：None/"" 表示用开局局面；不合法抛 BadRequest。"""
+    """校验请求里的摆谱 FEN：None/"" 表示用开局局面；不合法抛 BadRequest(400)。
+
+    必须严格是 6 段标准结构——皮卡鱼对 `position fen` 的容错很差：走子方写成
+    `x`/缺段/大写 `W`、半回合 `-1` 之类都不会报错，而是直接退出进程，之后所有
+    请求 500。内部 FEN 生成器（前端 boardToFEN、rules.board_to_fen）固定输出
+    `"<board> w|b - - 0 1"`，所以这里可以放心按标准严格校验。
+    """
     raw = body.get("fen")
     if raw is None or raw == "":
         return None
     if not isinstance(raw, str):
         raise BadRequest("invalid_fen", "fen 必须是字符串（FEN 局面）")
-    fen = raw.strip()
-    if not fen or len(fen) > 200 or "/" not in fen:
-        raise BadRequest("invalid_fen", "fen 格式不正确（应为 10 行、以 / 分隔的 FEN）")
-    # 皮卡鱼遇到非法局面（仕出九宫/相过河/兵站错线/将帅照面/先手已能吃将）
-    # 会打印 CRITICAL ERROR 并直接退出进程，之后所有引擎调用全部失败
+    fen = " ".join(raw.split())
+    if not fen:
+        return None
+    parts = fen.split(" ")
+    if len(parts) != FEN_SEGMENTS:
+        raise BadRequest("invalid_fen",
+                         "fen 必须是 %d 段（棋盘 走子方 易位 过路兵 半回合 回合数），实际 %d 段"
+                         % (FEN_SEGMENTS, len(parts)))
+    _, side, castling, ep, halfmove, fullmove = parts
+    if side not in ("w", "b"):
+        raise BadRequest("invalid_fen",
+                         "fen 第 2 段（走子方）只能是 w 或 b，实际 %r" % side)
+    if castling != "-":
+        raise BadRequest("invalid_fen",
+                         "fen 第 3 段（易位）只能是 -，实际 %r" % castling)
+    if ep != "-":
+        raise BadRequest("invalid_fen",
+                         "fen 第 4 段（过路兵）只能是 -，实际 %r" % ep)
+    if not re.fullmatch(r"[0-9]+", halfmove):
+        raise BadRequest("invalid_fen",
+                         "fen 第 5 段（半回合）必须是非负整数，实际 %r" % halfmove)
+    if not re.fullmatch(r"[1-9][0-9]*", fullmove):
+        raise BadRequest("invalid_fen",
+                         "fen 第 6 段（回合数）必须是正整数，实际 %r" % fullmove)
+    # 棋盘段：10 行 × 9 列、子力数量、九宫/象位、先手不能已吃将（含照面）
     bad = validate_setup_fen(fen)
     if bad:
         raise BadRequest("invalid_fen", "摆谱局面不合法：" + bad)
     return fen
+
+
+def require_engine_best(res):
+    """引擎结果必须真的带着法：空串意味着搜索被中止/引擎异常，不能当 200 成功返回。
+
+    "(none)" 是合法结果（当前局面无棋可走），照常返回。
+    """
+    if not (res.get("best") or "").strip():
+        raise RuntimeError("引擎未返回着法（搜索可能已中止），请重试")
+    return res
 
 
 def check_move(board, red, uci):
@@ -1240,7 +1279,7 @@ class Handler(BaseHTTPRequestHandler):
                                                    fen=fen, level=level))
                 lines = res.pop("lines", None) or []
                 res["candidates"] = cand_list(lines)
-                self._json({"ok": True, **res})
+                self._json({"ok": True, **require_engine_best(res)})
             elif path == "/ai_theme":
                 fen = check_fen(body)
                 moves, board, red = check_moves(body, fen)
@@ -1267,17 +1306,25 @@ class Handler(BaseHTTPRequestHandler):
                                     "candidates": book_top(inter)})
                         return
                 mt = adapt_mt(level, moves)
-                self._json({"ok": True, **engine_call(
-                    lambda e: e.themed(moves, allow, mt, exclude, force,
-                                       fen=fen, level=level))})
+                res = engine_call(lambda e: e.themed(moves, allow, mt, exclude, force,
+                                                     fen=fen, level=level))
+                # 空着法有两种来源：套路着法全部明显亏损（设计如此，前端会回落到
+                # /ai 自由发挥），或引擎异常/搜索被中止。两者都不能伪装成
+                # 200 {"ok":true,"best":""}——那种响应会让调用方以为"AI 走了一手空着"。
+                if not (res.get("best") or "").strip():
+                    self._json({"ok": False, "code": "theme_unavailable",
+                                "error": "套路内没有可用着法（均明显亏损或搜索未返回）"},
+                               409)
+                    return
+                self._json({"ok": True, **res})
             elif path == "/ai_exclude":
                 fen = check_fen(body)
                 moves, board, red = check_moves(body, fen)
                 level = clamp_int(body.get("level"), 3, LEVEL_MIN, LEVEL_MAX)
                 exclude = filter_legal(uci_list(body.get("exclude"), 64), board, red)
                 mt = adapt_mt(level, moves)
-                self._json({"ok": True, **engine_call(
-                    lambda e: e.excluding(moves, exclude, mt, fen=fen, level=level))})
+                self._json({"ok": True, **require_engine_best(engine_call(
+                    lambda e: e.excluding(moves, exclude, mt, fen=fen, level=level)))})
             elif path == "/analyze":
                 fen = check_fen(body)
                 moves, _board, _red = check_moves(body, fen)

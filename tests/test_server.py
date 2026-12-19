@@ -175,6 +175,50 @@ class RequestValidation(unittest.TestCase):
                 server.check_fen({"fen": bad})
             self.assertEqual(cm.exception.code, "invalid_fen")
 
+    # ---- FEN 六段结构（苏芮 v2 复测的 P2-1 残留）----
+    BOARD = "3k5/9/9/9/2R6/9/9/9/9/5K3"
+    VALID_FEN = BOARD + " w - - 0 1"
+
+    BAD_FENS = {
+        "走子方写成 x": BOARD + " x - - 0 1",
+        "缺少走子方（只有棋盘）": BOARD,
+        "走子方大写 W": BOARD + " W - - 0 1",
+        "半回合 -1": BOARD + " w - - -1 1",
+        "回合数 0": BOARD + " w - - 0 0",
+        "回合数不是数字": BOARD + " w - - 0 one",
+        "半回合不是数字": BOARD + " w - - x 1",
+        "多一段（7 段）": BOARD + " w - - 0 1 2",
+        "缺最后一段（5 段）": BOARD + " w - - 0",
+        "易位段不是 -": BOARD + " w KQ - 0 1",
+        "过路兵段不是 -": BOARD + " w - e3 0 1",
+        "棋盘不足 10 行": "9/9/9 w - - 0 1",
+    }
+
+    def test_fen_structure_accepts_valid(self):
+        self.assertEqual(server.check_fen({"fen": self.VALID_FEN}), self.VALID_FEN)
+        self.assertEqual(server.check_fen({"fen": self.BOARD + " b - - 12 34"}),
+                         self.BOARD + " b - - 12 34")
+        # 内部生成器（boardToFEN / rules.board_to_fen）固定输出六段，必须原样通过
+        board, red = server.rules.parse_fen(server.rules.START_FEN)
+        internal = server.rules.board_to_fen(board, red)
+        self.assertEqual(server.check_fen({"fen": internal}), internal)
+        # 多余空白按单空格规范化，不会被误杀
+        spaced = "  " + self.VALID_FEN.replace(" ", "   ") + "  "
+        self.assertEqual(server.check_fen({"fen": spaced}), self.VALID_FEN)
+
+    def test_fen_structure_rejects(self):
+        for name, fen in self.BAD_FENS.items():
+            with self.assertRaises(server.BadRequest, msg=name) as cm:
+                server.check_fen({"fen": fen})
+            self.assertEqual(cm.exception.code, "invalid_fen", name)
+
+    def test_require_engine_best(self):
+        self.assertEqual(server.require_engine_best({"best": "h2e2"}), {"best": "h2e2"})
+        self.assertEqual(server.require_engine_best({"best": "(none)"})["best"], "(none)")
+        for empty in ({"best": ""}, {"best": "   "}, {}):
+            with self.assertRaises(RuntimeError):
+                server.require_engine_best(empty)
+
     def test_filter_legal(self):
         board, red = server.rules.parse_fen(server.rules.START_FEN)
         keep = server.filter_legal(["h2e2", "a0a9", "zz99"], board, red)
@@ -433,6 +477,62 @@ class LiveRequestValidation(unittest.TestCase):
         self.assertTrue(ok["ok"], ok)
         self.assertEqual(len(ok["best"]), 4, ok)
         self.assertEqual(self._health().get("engine_pid"), pid)
+
+    def test_bad_fen_structure_rejected_everywhere(self):
+        """非法 FEN 结构：四个接口都必须 400 invalid_fen，且引擎不能被搞挂。"""
+        pid = self._health().get("engine_pid")
+        board = RequestValidation.BOARD
+        bad_fens = [
+            board + " x - - 0 1",      # 走子方 x
+            board,                     # 缺段（只有棋盘）
+            board + " W - - 0 1",      # 大写 W
+            board + " w - - -1 1",     # 半回合 -1
+            board + " w - - 0 0",      # 回合数 0
+            board + " w - - 0",        # 缺一段
+            board + " w KQ - 0 1",     # 易位段非法
+            board + " w - e3 0 1",     # 过路兵段非法
+        ]
+        endpoints = [
+            ("/ai", {}),
+            ("/ai_theme", {"allow": ["c5c6"]}),
+            ("/ai_exclude", {"exclude": ["c5c6"]}),
+            ("/analyze", {"movetime": 300}),
+        ]
+        for path, extra in endpoints:
+            for fen in bad_fens:
+                payload = {"moves": [], "level": 1, "fen": fen, "nobook": True}
+                payload.update(extra)
+                status, data = api_post_raw(path, payload)
+                self.assertEqual(status, 400, (path, fen, data))
+                self.assertEqual(data["code"], "invalid_fen", (path, fen, data))
+                self.assertFalse(data["ok"], (path, fen, data))
+                self.assertTrue(data["error"], (path, fen, data))
+        self.assertEqual(self._health().get("engine_pid"), pid)
+        ok = api_post("/ai", {"moves": [], "level": 1, "nobook": True})
+        self.assertTrue(ok["ok"], ok)
+
+    def test_valid_fen_still_works_everywhere(self):
+        """合法六段 FEN 的对照：四个接口都要正常返回着法。"""
+        fen = RequestValidation.VALID_FEN
+        for path, extra in (("/ai", {}), ("/analyze", {"movetime": 300}),
+                            ("/ai_theme", {"allow": ["c5c6"], "force": True}),
+                            ("/ai_exclude", {"exclude": ["c5c6"]})):
+            payload = {"moves": [], "level": 1, "fen": fen, "nobook": True}
+            payload.update(extra)
+            status, data = api_post_raw(path, payload)
+            self.assertEqual(status, 200, (path, data))
+            self.assertTrue(data["ok"], (path, data))
+            self.assertEqual(len(data["best"]), 4, (path, data))
+            self.assertNotEqual(data["best"], "(none)", (path, data))
+
+    def test_theme_never_returns_empty_200(self):
+        """套路无可用着法时不能是 200 + best:""（那正是引擎崩溃时的症状）。"""
+        payload = {"moves": [], "level": 1, "fen": RequestValidation.VALID_FEN,
+                   "nobook": True, "allow": ["f0e0"]}
+        status, data = api_post_raw("/ai_theme", payload)
+        self.assertFalse(status == 200 and data.get("ok") and not data.get("best"), data)
+        if status != 200:
+            self.assertEqual(data["code"], "theme_unavailable", data)
 
     def test_book_error_reported_when_unavailable(self):
         data = self._health()

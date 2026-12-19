@@ -3672,7 +3672,8 @@ async function aiMove() {
         body: JSON.stringify({ moves, level, allow: th.allow, force: !!th.seq, nobook: importedGame, fen: importedGame ? baseFen : null })
       }).then(r => r.json());
       if (r.ok && r.best) { res = r; usedTheme = true; }
-      else if (r.ok) setStatus(`「${th.name}」No good opening moves here — AI plays freely…`);
+      else if (r.ok || r.code === "theme_unavailable")
+        setStatus(`「${th.name}」No good opening moves here — AI plays freely…`);
     }
     if (stale()) { releaseIfMine(); return; }   // 停止/重开：不要再发后续请求
     if (!res) {
