@@ -1,0 +1,252 @@
+[
+  {
+    "name": "?theme=imperial 生效",
+    "pass": true,
+    "detail": "imperial"
+  },
+  {
+    "name": "主题选择器 9 套",
+    "pass": true,
+    "detail": 9
+  },
+  {
+    "name": "主题名称 紫禁鎏金",
+    "pass": true,
+    "detail": "主题 · 紫禁鎏金"
+  },
+  {
+    "name": "theme-color 跟随",
+    "pass": true,
+    "detail": "#0B0807"
+  },
+  {
+    "name": "localStorage 写入 imperial",
+    "pass": true,
+    "detail": "imperial"
+  },
+  {
+    "name": "9 套主题逐一切换成功",
+    "pass": true,
+    "detail": {
+      "switched": 9,
+      "badSwitch": []
+    }
+  },
+  {
+    "name": "刷新后仍为 imperial",
+    "pass": true,
+    "detail": "imperial"
+  },
+  {
+    "name": "走子后 AI 已应手（至少 2 手）",
+    "pass": true,
+    "detail": "1. 炮二平五 … 马8进7\n"
+  },
+  {
+    "name": "候选面板新文案：开局库候选（左右镜像已合并）",
+    "pass": true,
+    "detail": "开局库候选（职业实战出现频率 · 左右镜像已合并 · 点击候选可改走该手）"
+  },
+  {
+    "name": "候选 1~6 条",
+    "pass": true,
+    "detail": 2
+  },
+  {
+    "name": "解说至少 2 条",
+    "pass": true,
+    "detail": 2
+  },
+  {
+    "name": "候选面板有 ✅ 标记 AI 实际着法",
+    "pass": true,
+    "detail": [
+      "✅ 马8进7（约 90%）"
+    ]
+  },
+  {
+    "name": "点击第二条候选后 AI 着法改为该候选",
+    "pass": true,
+    "detail": {
+      "before": "1. 炮二平五 … 马8进7\n",
+      "after": "1. 炮二平五 … 炮8平5\n"
+    }
+  },
+  {
+    "name": "预演开始：旁白/按钮变化",
+    "pass": true,
+    "detail": {
+      "line": "AI 预想：第 1 步 红方 马二进三",
+      "btn": "取消预演"
+    }
+  },
+  {
+    "name": "再点取消：预演旁白隐藏",
+    "pass": true,
+    "detail": ""
+  },
+  {
+    "name": "预演取消后着法记录未变",
+    "pass": true,
+    "detail": {
+      "before": "1. 炮二平五 … 炮8平5\n",
+      "after": "1. 炮二平五 … 炮8平5\n"
+    }
+  },
+  {
+    "name": "5 步预演结束自动还原（旁白隐藏、按钮复原）",
+    "pass": true,
+    "detail": {
+      "line": "",
+      "btn": "AI 预演"
+    }
+  },
+  {
+    "name": "5 步预演结束着法记录未变",
+    "pass": true,
+    "detail": {
+      "before": "1. 炮二平五 … 炮8平5\n",
+      "after": "1. 炮二平五 … 炮8平5\n"
+    }
+  },
+  {
+    "name": "Service Worker 已注册",
+    "pass": true,
+    "detail": {
+      "supported": true,
+      "scope": "http://127.0.0.1:8731/",
+      "active": true,
+      "controller": true,
+      "keys": [
+        "xq-v7"
+      ]
+    }
+  },
+  {
+    "name": "PWA 缓存下页面可重载且主题保持",
+    "pass": true,
+    "detail": {
+      "controller": true,
+      "theme": "imperial"
+    }
+  },
+  {
+    "name": "PWA 缓存下新库仍生效（走子后出现新文案）",
+    "pass": true,
+    "detail": {
+      "head": "开局库候选（职业实战出现频率 · 左右镜像已合并 · 点击候选可改走该手）",
+      "cands": 2
+    }
+  },
+  {
+    "name": "首着候选每次都能标出 AI 实际着法（镜像合并后）",
+    "pass": true,
+    "detail": [
+      [
+        "✅ 炮八平五（实走 炮二平五）（约 59%）"
+      ],
+      [
+        "✅ 炮二平六（约 2%）"
+      ],
+      [
+        "✅ 相七进五（约 12%）"
+      ],
+      [
+        "✅ 炮八平五（实走 炮二平五）（约 59%）"
+      ],
+      [
+        "✅ 炮八平五（约 59%）"
+      ],
+      [
+        "✅ 炮八平五（实走 炮二平五）（约 59%）"
+      ]
+    ]
+  },
+  {
+    "name": "中文页：/ai_theme 409 后仍回落 /ai 并由 AI 走子",
+    "pass": true,
+    "detail": {
+      "themeAsked": 1,
+      "aiAfter": 1,
+      "moves": 4
+    }
+  },
+  {
+    "name": "中文页：提示「套路…当前着法均不利，AI 自由发挥」",
+    "pass": true,
+    "detail": [
+      "你执红先行，请走棋",
+      "AI 思考中…",
+      "轮到你走棋",
+      "AI 按「飞相局」思考中…",
+      "「飞相局」当前着法均不利，AI 自由发挥…",
+      "轮到你走棋"
+    ]
+  },
+  {
+    "name": "中文页 409 回落过程无 JS 错误（浏览器对 409 的资源日志单列）",
+    "pass": true,
+    "detail": {
+      "js": [],
+      "network409": [
+        "console: Failed to load resource: the server responded with a status of 409 (Conflict)"
+      ]
+    }
+  },
+  {
+    "name": "英文页紫禁鎏金主题",
+    "pass": true,
+    "detail": "Theme · Forbidden Gilt"
+  },
+  {
+    "name": "英文页 9 套主题",
+    "pass": true,
+    "detail": 9
+  },
+  {
+    "name": "英文页无中文残留（棋子/楚河汉界/御除外）",
+    "pass": true,
+    "detail": []
+  },
+  {
+    "name": "英文页：/ai_theme 409 后仍回落 /ai 并由 AI 走子",
+    "pass": true,
+    "detail": {
+      "enTheme": 1,
+      "enAi": 1,
+      "moves": 4
+    }
+  },
+  {
+    "name": "英文页：提示 No good opening moves / AI plays freely",
+    "pass": true,
+    "detail": [
+      "You play Red — your move",
+      "AI is thinking…",
+      "Your move",
+      "AI Using \"Elephant Opening\" — thinking…",
+      "「Elephant Opening」No good opening moves here — AI plays freely…",
+      "Your move"
+    ]
+  },
+  {
+    "name": "英文页 409 回落过程无 JS 错误（浏览器对 409 的资源日志单列）",
+    "pass": true,
+    "detail": {
+      "js": [],
+      "network409": [
+        "console: Failed to load resource: the server responded with a status of 409 (Conflict)"
+      ]
+    }
+  },
+  {
+    "name": "控制台无错误（中文页累计）",
+    "pass": true,
+    "detail": []
+  },
+  {
+    "name": "控制台无错误（英文页累计）",
+    "pass": true,
+    "detail": []
+  }
+]
