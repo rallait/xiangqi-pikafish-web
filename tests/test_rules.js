@@ -100,6 +100,44 @@ const before = start.slice();
 API.applyMove(start, idx(7, 2), idx(4, 2));
 ok(start[idx(7, 2)] === "C" && start[idx(4, 2)] === null, "applyMove 不修改原棋盘");
 
+/* 候选面板：开局库按"镜像组合并"展示，AI 实际走的往往是同组的另一侧镜像，
+   面板必须靠后端给的 alts 才能标出选中态（否则只显示代表手、没有 ✅）。 */
+console.log("候选面板（镜像选中态，中英文两页）");
+function fnOf(src, name) {
+  const start2 = src.indexOf("function " + name + "(");
+  if (start2 < 0) throw new Error("找不到函数: " + name);
+  let depth = 0, begun = false;
+  for (let i = start2; i < src.length; i++) {
+    if (src[i] === "{") { depth++; begun = true; }
+    else if (src[i] === "}") {
+      depth--;
+      if (begun && depth === 0) return src.slice(start2, i + 1);
+    }
+  }
+  throw new Error("函数大括号不配平: " + name);
+}
+for (const file of ["index.html", "index-en.html"]) {
+  const src = fs.readFileSync(path.join(__dirname, "..", "gui-web", file), "utf8")
+    .replace(/\r\n/g, "\n");
+  const body = fnOf(src, "renderCandidates");
+  const el = { innerHTML: "", querySelectorAll: () => [] };
+  const render = new Function("document", "pvToCn", "cnScore", "scoreBar", "pickCandidate",
+    body + "\nreturn renderCandidates;")(
+    { getElementById: () => el }, u => "CN:" + u, s => "SC:" + s, () => "", () => {});
+  const rows = [{ uci: "b2e2", wvl: 2946, alts: ["b2e2", "h2e2"] },
+                { uci: "c3c4", wvl: 1092, alts: ["c3c4"] }];
+  render(rows, "h2e2", true);
+  ok(el.innerHTML.includes("✅"), file + "：AI 实际走镜像手时该组显示 ✅");
+  ok(el.innerHTML.includes("CN:h2e2"), file + "：面板同时显示实际走的镜像着法");
+  ok(el.innerHTML.indexOf("✅") < el.innerHTML.indexOf("CN:c3c4"),
+     file + "：✅ 标在镜像组那一行，不是别的行");
+  render(rows, "c3c4", true);
+  ok(el.innerHTML.includes("✅") && el.innerHTML.indexOf("✅") > el.innerHTML.indexOf("CN:b2e2"),
+     file + "：走非镜像组时 ✅ 跟着换行");
+  render(rows, "a0a1", true);
+  ok(!el.innerHTML.includes("✅"), file + "：不属于任何一组的着法不误标 ✅");
+}
+
 if (failed) {
   console.log("\n" + failed + " 项失败");
   process.exit(1);

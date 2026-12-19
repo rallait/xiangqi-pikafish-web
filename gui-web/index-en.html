@@ -3514,9 +3514,16 @@ function renderCandidates(cands, played, bookMode) {
   const pvsEl = document.getElementById("pvs");
   if (bookMode) {
     const tot = cands.reduce((s, c) => s + (c.wvl || 0), 0) || 1;
-    pvsEl.innerHTML = `<b>Opening book top-3</b> (frequency in pro games · click to switch AI's move)<br>` +
-      cands.map(c => `<div class="cand${c.uci === played ? " picked" : ""}" data-uci="${c.uci}">` +
-        `${c.uci === played ? "✅" : "　"} ${pvToCn(c.uci, 1) || c.uci}(~${Math.round(c.wvl / tot * 100)}%)</div>`).join("");
+    // Book rows are merged mirror groups: the move the AI actually played may be the
+    // mirror twin of the row's representative, so match it through `alts` too.
+    const hitOf = c => c.uci === played || (c.alts || []).indexOf(played) >= 0;
+    pvsEl.innerHTML = `<b>Opening book candidates</b> (frequency in pro games · mirror pairs merged · click to switch AI's move)<br>` +
+      cands.map(c => {
+        const hit = hitOf(c);
+        const alt = hit && c.uci !== played ? ` (played ${pvToCn(played, 1) || played})` : "";
+        return `<div class="cand${hit ? " picked" : ""}" data-uci="${c.uci}">` +
+          `${hit ? "✅" : "　"} ${pvToCn(c.uci, 1) || c.uci}${alt}(~${Math.round(c.wvl / tot * 100)}%)</div>`;
+      }).join("");
   } else {
     pvsEl.innerHTML = `<b>AI candidate moves</b> (our perspective · click to switch AI's move)<br>` +
       cands.map((c, i) => `<div class="cand${c.uci === played ? " picked" : ""}" data-uci="${c.uci}">` +
@@ -3665,7 +3672,8 @@ async function aiMove() {
         body: JSON.stringify({ moves, level, allow: th.allow, force: !!th.seq, nobook: importedGame, fen: importedGame ? baseFen : null })
       }).then(r => r.json());
       if (r.ok && r.best) { res = r; usedTheme = true; }
-      else if (r.ok) setStatus(`「${th.name}」No good opening moves here — AI plays freely…`);
+      else if (r.ok || r.code === "theme_unavailable")
+        setStatus(`「${th.name}」No good opening moves here — AI plays freely…`);
     }
     if (stale()) { releaseIfMine(); return; }   // 停止/重开：不要再发后续请求
     if (!res) {
