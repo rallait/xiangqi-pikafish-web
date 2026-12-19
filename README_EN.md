@@ -3,7 +3,7 @@
 # Xiangqi (Chinese Chess) AI — Pikafish + Web GUI
 
 **A fully offline, local Xiangqi program**<br>
-Top-tier engine · 51,101-node professional opening book · clickable candidate moves · cyber aesthetics
+Top-tier engine · 10,841-position professional opening book · clickable candidate moves · cyber aesthetics
 
 [![Release](https://img.shields.io/github/v/release/rallait/xiangqi-pikafish-web?style=flat-square&color=00e5ff)](../../releases)
 [![Python](https://img.shields.io/badge/Python-3.8%2B-3776ab?style=flat-square&logo=python&logoColor=white)](https://www.python.org/downloads/)
@@ -35,7 +35,8 @@ Top-tier engine · 51,101-node professional opening book · clickable candidate 
 ## Features
 
 - **Strong engine**: Pikafish 2026-09-06, threads and hash adapt to CPU/memory (capped at 8 threads / 512MB), five difficulty levels (default: 2s/move; thinking time scales up as the game deepens; the beginner level uses engine strength limiting rather than only a shorter search)
-- **Professional opening book**: a 51,101-node tree translated from Eleeye's `BOOK.DAT`, weighted by real professional game statistics — zero-latency master-level openings
+- **Professional opening book**: 10,841 positions (12,081 moves) translated from Eleeye's `BOOK.DAT`, keyed by position hash so transpositions share one entry, weighted by real professional game statistics — zero-latency master-level openings
+- **Book safeguards**: mirror-equivalent moves are merged before sampling (so common first moves such as central cannon, pawn opening, elephant opening, horse opening, cross-palace cannon and palcorner cannon all appear); moves far colder than the position's top move are re-checked by the engine (MultiPV 3, 250 ms, cached per position) and replaced when outside the top 3 or 50 cp behind
 - **Clickable candidate moves**: every AI move shows its top-3 candidates (Chinese notation + score + score bar + follow-up lines); **click any candidate to make the AI play that move instead**
 - **AI coaching**: every move by either side gets 3–6 sentences — what the move does → its purpose and threat → the follow-up line and risk; recognizes 12 tactical patterns (horse-behind-cannon, double cannon, smothered palace mate, double-rook net, check with gain, pin, discovered check, double attack, winning trade, loose piece under attack, checkmate and check); can be switched off and only reuses the existing score / principal variation / candidates, with no extra engine request
 - **AI preview**: in the coach card, hit **AI preview** and choose **3 / 5 moves** to replay the engine's main line step by step on the board (slide animation + start/end highlights + “AI expects…” captions); nothing is actually played, finishing or cancelling, a new game, undo or setup restores the previous position, and moves are locked during the preview

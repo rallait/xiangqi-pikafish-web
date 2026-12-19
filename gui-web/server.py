@@ -4,6 +4,7 @@
 仅监听 127.0.0.1，不访问外网。
 """
 import atexit
+import collections
 import json
 import os
 import queue
@@ -69,14 +70,36 @@ UCI_RE = re.compile(r"^[a-i][0-9][a-i][0-9]$")
 import random
 RNG = random.Random()
 
-# 职业开局库（ElephantEye BOOK.DAT 翻译而来，5 万局面节点）
+# 职业开局库：由 build_book.py 从 ElephantEye BOOK.DAT 生成，按"局面键"索引
+# （同一局面的不同着法顺序共用一条记录，BOOK.DAT 的 Zobrist lock1，8 位十六进制）
+import xiangqi_rules as rules  # noqa: E402
+
 BOOK_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "book_tree.json")
+BOOK_TREE = {}
+BOOK_MAX_PLY = 24   # 库只覆盖前 12 回合
 try:
     with open(BOOK_FILE, "r", encoding="utf-8") as _f:
-        BOOK_TREE = json.load(_f)
-except OSError:
+        _book = json.load(_f)
+    BOOK_TREE = _book.get("positions") or {}
+    BOOK_MAX_PLY = int(_book.get("max_ply") or BOOK_MAX_PLY)
+except (OSError, ValueError, TypeError):
     BOOK_TREE = {}
-BOOK_MAX_PLY = 24   # 库只覆盖前 12 回合
+
+# ---- 开局库选着参数（改动见下方 book_pick 注释）----
+BOOK_MIN_SHARE = 0.02      # 候选组权重至少要占本节点最热组的 2%，挡掉孤例冷门着法
+BOOK_TOP_GROUPS = 6        # 最多参与随机的前 6 组（根节点恰好是中炮/仙人/飞相/起马/过宫/士角）
+BOOK_WEIGHT_ALPHA = 0.5    # 权重开平方软化：主流仍最热，但常见变化不会被挤成 0%
+
+# ---- 开局库质量兜底（书着可能偏冷或数据很薄时，用引擎复核）----
+BOOK_GUARD_RATIO = 0.05    # 书着权重 < 本节点最热组的 5% 时触发复核
+BOOK_GUARD_THIN_W = 8      # 本节点最热着法权重 <= 8（数据极薄）时也触发复核
+BOOK_GUARD_CP = 50         # 复核允许的最大分差（行棋方视角，相对引擎首选）
+BOOK_GUARD_MULTIPV = 3     # 复核时引擎给出的候选数
+BOOK_GUARD_MT = 250        # 复核搜索时限（毫秒）：只判质量，不追求深度
+BOOK_GUARD_MT2 = 150       # 掉出前 N 后定向补搜一手的分时（毫秒）
+BOOK_GUARD_CACHE_MAX = 256  # 复核结果 LRU 条数（同局面重复出现/悔棋重走时免二次搜索）
+_GUARD_CACHE = collections.OrderedDict()
+_GUARD_LOCK = threading.Lock()
 
 
 def adapt_mt(level, moves):
@@ -118,22 +141,220 @@ def uci_list(value, limit=64):
 
 
 def book_probe(moves):
-    """当前着法序列在职业开局库里的候选 {uci: wvl}，没有返回 None。"""
+    """当前着法序列在职业开局库里的候选 {uci: wvl}，没有返回 None。
+
+    查找按"局面键"而不是"着法序列"：同一局面的不同着法顺序（转置）命中同一条
+    记录；直接查不到时用左右镜像局面兜底（象棋左右对称，镜像着法等价）。
+    返回前逐着过滤合法性——库里若有历史脏数据或镜像串位，绝不会把非法着法
+    交给前端（前端收到非法着法会熔断停棋）。
+    """
     if not BOOK_TREE or len(moves) >= BOOK_MAX_PLY:
         return None
-    return BOOK_TREE.get(" ".join(moves))
+    pos = rules.replay(moves)
+    if pos is None:
+        return None
+    board, red = pos
+    node = BOOK_TREE.get(rules.pos_key(board, red))
+    if node is None:
+        node = BOOK_TREE.get(rules.pos_key(rules.mirror_board(board), red))
+        if node is None:
+            return None
+        node = {rules.mirror_uci(u): w for u, w in node.items()}
+    legal = set(rules.legal_uci(board, rules.RED if red else rules.BLACK))
+    out = {u: w for u, w in node.items() if u in legal}
+    return out or None
+
+
+def book_groups(node):
+    """把互为左右镜像的着法并成一组（同一路开局的两种"反向"走法）。
+
+    库里同一局面常同时收录 h2e2（炮二平五）与 b2e2（炮八平五）：它们是同一套
+    布局的镜像，棋理上完全等价。旧版"取权重前 3"会被这两手占掉两席，导致
+    首着事实上只有中炮+仙人指路两种。按组合并后再选，才是真的按"套路"分布。
+    """
+    groups = {}
+    for uci, w in node.items():
+        groups.setdefault(min(uci, rules.mirror_uci(uci)), []).append((uci, w))
+    return groups
+
+
+def book_rows(node):
+    """按组权重降序，套用"最小占比 + 最多 N 组"截断（至少保留最热的一组）。"""
+    rows = sorted(book_groups(node).values(), key=lambda ms: -sum(w for _, w in ms))
+    if not rows:
+        return []
+    top = sum(w for _, w in rows[0])
+    keep = []
+    for moves in rows[:BOOK_TOP_GROUPS]:
+        if sum(w for _, w in moves) < top * BOOK_MIN_SHARE and keep:
+            break
+        keep.append(moves)
+    return keep or rows[:1]
+
+
+def book_top(node, k=BOOK_TOP_GROUPS):
+    """给前端展示的候选（合并镜像后按组权重），[{"uci", "wvl"}]。
+
+    展示范围与 book_pick 的候选组完全一致，保证"AI 实际走的那手"一定在列表里
+    （前端候选列表支持点击改走，解说也会按排名给理由）。"""
+    out = []
+    for moves in book_rows(node)[:k]:
+        rep = max(moves, key=lambda uw: uw[1])[0]
+        out.append({"uci": rep, "wvl": sum(w for _, w in moves)})
+    return out
 
 
 def book_pick(node, rng):
-    """从库候选里按权重挑一手：取权重前 3 名，按权重加权随机（保留变化又偏向主流）。"""
-    top = sorted(node.items(), key=lambda kv: -kv[1])[:3]
-    total = sum(w for _, w in top)
-    r = rng.random() * total
-    for uci, w in top:
-        r -= w
+    """按组挑一手：先按"组权重 ^ 0.5"加权随机选套路，再在组内按原始权重挑具体着法。
+
+    为什么要开平方（alpha=0.5）：职业库权重是长尾分布（根节点中炮 2946、士角炮
+    74，差 40 倍），直接按权重抽会让士角炮之类常见首着永远出不来；开平方后
+    中炮仍最热（约 38%），仙人指路 23%、飞相 17%、起马 9%、过宫炮 6%、士角炮
+    6%，都在合理范围。权重不足最热组 2% 的孤例着法直接排除，避免为了多样性
+    走明显劣着。
+    """
+    rows = book_rows(node)
+    if not rows:
+        return None
+    weights = [sum(w for _, w in ms) ** BOOK_WEIGHT_ALPHA for ms in rows]
+    r = rng.random() * sum(weights)
+    pick = rows[-1]
+    for moves, wt in zip(rows, weights):
+        r -= wt
         if r <= 0:
+            pick = moves
+            break
+    total = sum(w for _, w in pick)
+    x = rng.random() * total
+    for uci, w in pick:
+        x -= w
+        if x <= 0:
             return uci
-    return top[0][0]
+    return pick[0][0]
+
+
+def book_risky(node, pick):
+    """这手书着是否需要用引擎复核：明显偏冷，或该节点数据很薄又选了次热着法。
+
+    冷热按"镜像合并后的组权重"比较：炮二平五/炮八平五是一路棋，某个局面里
+    最热着法只有单侧权重 1000、另一路棋的两个镜像各 60，合计 120 已过 5%，
+    不能因为拆成两半就被判成冷门。
+    节点只有一个候选（库里 9,954/10,841 个局面都是这样）时没得选，不花引擎时间。
+    """
+    groups = book_groups(node)
+    rows = sorted(groups.values(), key=lambda ms: -sum(w for _, w in ms))
+    if not rows:
+        return False
+    top = sum(w for _, w in rows[0])
+    mine = sum(w for _, w in groups.get(min(pick, rules.mirror_uci(pick)), []))
+    if mine < top * BOOK_GUARD_RATIO:
+        return True
+    return top <= BOOK_GUARD_THIN_W and mine < top
+
+
+def guard_decision(pick, lines, exact=None):
+    """书着质量裁决（纯函数，便于测试）。
+
+    lines: 引擎 MultiPV 结果（行棋方视角，已按评分降序）。
+    exact: 书着的定向评分（不在前 N 时补搜得到），拿不到为 None。
+    规则：书着在前 N 内直接比分差；不在前 N 时用 exact 补算分差；
+          分差超过 BOOK_GUARD_CP 才换成引擎首选，避免误伤正常书着。
+    返回 (保留书着?, 引擎首选 uci)。
+    """
+    if not lines:
+        return True, pick
+    head = lines[0]
+    best = head.get("uci") or ""
+    if best == pick:
+        return True, pick
+    head_score = head.get("score")
+    for entry in lines:
+        if entry.get("uci") == pick:
+            diff = score_to_int(head_score) - score_to_int(entry.get("score"))
+            return diff <= BOOK_GUARD_CP, (best or pick)
+    if exact is not None:
+        return score_to_int(head_score) - score_to_int(exact) <= BOOK_GUARD_CP, (best or pick)
+    return False, (best or pick)
+
+
+def _cache_get(key):
+    with _GUARD_LOCK:
+        hit = _GUARD_CACHE.get(key)
+        if hit is not None:
+            _GUARD_CACHE.move_to_end(key)
+        return hit
+
+
+def _cache_put(key, value):
+    with _GUARD_LOCK:
+        _GUARD_CACHE[key] = value
+        while len(_GUARD_CACHE) > BOOK_GUARD_CACHE_MAX:
+            _GUARD_CACHE.popitem(last=False)
+
+
+def book_guard_search(moves, level):
+    """带缓存的引擎复核搜索：返回 MultiPV 候选（失败返回 None，调用方保留书着）。"""
+    key = "mpv|" + "|".join(moves) + "#" + str(level)
+    hit = _cache_get(key)
+    if hit is not None:
+        return hit
+    try:
+        res = engine_call(lambda e: e.analyze(moves, BOOK_GUARD_MT, level=level))
+    except Exception as ex:      # 引擎不可用/重启失败：兜底失效但不影响走子
+        print("[book] 质量复核跳过：%s" % ex, flush=True)
+        return None
+    lines = cand_list(res.get("lines") or [], BOOK_GUARD_MULTIPV)
+    _cache_put(key, lines)
+    return lines
+
+
+def book_guard_score(moves, pick, level):
+    """定向复核一手书着的评分（searchmoves 只算这一手），失败返回 None。
+
+    只用于"书着掉出 MultiPV 前 N"的情况：多花一次短搜索换来准确分差，
+    避免把过宫炮、士角炮这类正常首着当成劣着替换掉。
+    """
+    key = "score|" + "|".join(moves) + "|" + pick + "#" + str(level)
+    hit = _cache_get(key)
+    if hit is not None:
+        return hit
+    try:
+        res = engine_call(lambda e: e.play(moves, BOOK_GUARD_MT2, [pick], 1, level=level))
+    except Exception as ex:
+        print("[book] 定向复核跳过：%s" % ex, flush=True)
+        return None
+    if (res.get("best") or "") not in ("", "(none)", pick):
+        return None          # 引擎没按 searchmoves 搜索，评分不可信
+    score = res.get("score") or None
+    if score:
+        _cache_put(key, score)
+    return score
+
+
+def book_choose(moves, node, level, rng=None):
+    """选一手书着并做质量兜底。
+
+    返回 (uci, state, lines)：
+      state = "ok"       未触发复核（直接出书）
+              "verified" 触发复核但书着通过
+              "fallback" 书着分差过大，uci 已换成引擎首选
+    """
+    pick = book_pick(node, rng or RNG)
+    if not pick or not book_risky(node, pick):
+        return pick, "ok", None
+    lines = book_guard_search(moves, level)
+    if not lines:
+        return pick, "ok", None
+    keep, best = guard_decision(pick, lines)
+    if not keep:
+        # 掉出前 N：补一次定向评分，分差在阈值内就保留（不误伤正常书着）
+        exact = book_guard_score(moves, pick, level)
+        if exact is not None:
+            keep, best = guard_decision(pick, lines, exact)
+            best = best or pick
+    if keep:
+        return pick, "verified", lines
+    return best, "fallback", lines
 
 
 def score_to_int(sc):
@@ -858,12 +1079,21 @@ class Handler(BaseHTTPRequestHandler):
                 moves = uci_list(body.get("moves"), 512)
                 level = clamp_int(body.get("level"), 3, LEVEL_MIN, LEVEL_MAX)
                 # 截图导入的局面带 nobook：跳过职业开局库，直接引擎分析当前形势
-                node = None if body.get("nobook") else book_probe(moves)
+                # （带 fen 的摆谱局面无法用 startpos 重放，同样不走库）
+                node = None if (body.get("nobook") or fen) else book_probe(moves)
                 if node:
-                    top = sorted(node.items(), key=lambda kv: -kv[1])[:3]
-                    self._json({"ok": True, "best": book_pick(node, RNG),
-                                "score": "", "depth": 0, "pv": "", "book": True,
-                                "candidates": [{"uci": u, "wvl": w} for u, w in top]})
+                    best, state, lines = book_choose(moves, node, level)
+                    if state == "fallback" and lines:
+                        top = lines[0]
+                        self._json({"ok": True, "best": best,
+                                    "score": top.get("score", ""),
+                                    "depth": top.get("depth", 0),
+                                    "pv": top.get("pv", ""), "book": False,
+                                    "book_guard": state, "candidates": lines})
+                        return
+                    self._json({"ok": True, "best": best, "score": "", "depth": 0,
+                                "pv": "", "book": True, "book_guard": state,
+                                "candidates": book_top(node)})
                     return
                 mt = adapt_mt(level, moves)
                 sm = uci_list(body.get("searchmoves"), 64)
@@ -882,16 +1112,16 @@ class Handler(BaseHTTPRequestHandler):
                     self._json({"ok": False, "error": "empty allow list"}, 400)
                     return
                 # 职业开局库优先：套路着法与库候选取交集，按库权重选；无交集再走引擎 MultiPV
-                node = None if body.get("nobook") else book_probe(moves)
+                # （套路是用户显式选择，这里不做质量替换，只保证不会走出套路外的着法）
+                node = None if (body.get("nobook") or fen) else book_probe(moves)
                 if node:
-                    inter = [(u, w) for u, w in node.items()
-                             if u in allow and u not in exclude]
+                    inter = {u: w for u, w in node.items()
+                             if u in allow and u not in exclude}
                     if inter:
-                        best = book_pick(dict(inter), RNG)
-                        top3 = sorted(inter, key=lambda kv: -kv[1])[:3]
-                        self._json({"ok": True, "best": best, "score": "", "depth": 0,
-                                    "tried": len(inter), "theme": True, "book": True,
-                                    "candidates": [{"uci": u, "wvl": w} for u, w in top3]})
+                        self._json({"ok": True, "best": book_pick(inter, RNG),
+                                    "score": "", "depth": 0, "tried": len(inter),
+                                    "theme": True, "book": True,
+                                    "candidates": book_top(inter)})
                         return
                 mt = adapt_mt(level, moves)
                 self._json({"ok": True, **engine_call(

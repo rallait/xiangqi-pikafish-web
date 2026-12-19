@@ -3514,7 +3514,7 @@ function renderCandidates(cands, played, bookMode) {
   const pvsEl = document.getElementById("pvs");
   if (bookMode) {
     const tot = cands.reduce((s, c) => s + (c.wvl || 0), 0) || 1;
-    pvsEl.innerHTML = `<b>Opening book top-3</b> (frequency in pro games · click to switch AI's move)<br>` +
+    pvsEl.innerHTML = `<b>Opening book candidates</b> (frequency in pro games · mirror pairs merged · click to switch AI's move)<br>` +
       cands.map(c => `<div class="cand${c.uci === played ? " picked" : ""}" data-uci="${c.uci}">` +
         `${c.uci === played ? "✅" : "　"} ${pvToCn(c.uci, 1) || c.uci}(~${Math.round(c.wvl / tot * 100)}%)</div>`).join("");
   } else {

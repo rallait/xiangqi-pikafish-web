@@ -4,6 +4,7 @@
 纯函数测试不需要引擎；接口测试会在本机服务（127.0.0.1:8731）没启动时自动跳过。
 运行：python -m unittest discover -s tests -v
 """
+import collections
 import os
 import random
 import sys
@@ -89,6 +90,213 @@ class PureFunctions(unittest.TestCase):
     def test_cand_list_empty(self):
         self.assertEqual(server.cand_list([]), [])
         self.assertEqual(server.cand_list([{"score": "cp 1", "pv": ""}]), [])
+
+
+class _FixedRng:
+    """按给定序列返回随机数的假 RNG，让"选哪一组"可复现。"""
+
+    def __init__(self, values):
+        self.values = list(values)
+
+    def random(self):
+        return self.values.pop(0)
+
+
+class BookPositionIndex(unittest.TestCase):
+    """开局库按局面键索引：转置复用、镜像兜底、返回前过滤非法着法。"""
+
+    def test_root_has_common_first_moves(self):
+        node = server.book_probe([])
+        for uci, name in (("h2e2", "中炮"), ("c3c4", "仙人指路"), ("c0e2", "飞相"),
+                          ("b0c2", "起马"), ("h2d2", "过宫炮"), ("b2d2", "士角炮")):
+            self.assertIn(uci, node, name)
+
+    def test_transposition_shares_one_node(self):
+        a = server.book_probe(["h2e2", "h9g7", "h0g2"])
+        b = server.book_probe(["h0g2", "h9g7", "h2e2"])   # 同一局面，着法顺序不同
+        self.assertTrue(a)
+        self.assertEqual(a, b)
+
+    def test_deep_transposition_shares_one_node(self):
+        a = server.book_probe(["h2e2", "h9g7", "h0g2", "i9h9", "i0h0"])
+        b = server.book_probe(["h0g2", "h9g7", "h2e2", "i9h9", "i0h0"])
+        self.assertTrue(a)
+        self.assertEqual(a, b)
+
+    def test_mirror_fallback(self):
+        # 炮八平五 与 炮二平五 是左右镜像局面：候选应互为镜像，权重一致
+        a = server.book_probe(["b2e2"])
+        b = server.book_probe(["h2e2"])
+        self.assertTrue(a and b)
+        self.assertEqual({server.rules.mirror_uci(u): w for u, w in a.items()}, b)
+
+    def test_out_of_book_returns_none(self):
+        self.assertIsNone(server.book_probe(["h2c2"]))    # 炮二平七：库外
+        self.assertIsNone(server.book_probe(["zz99"]))
+
+    def test_all_returned_moves_are_legal(self):
+        probes = [[], ["h2e2"], ["c3c4"], ["c0e2"], ["b0c2"], ["h2d2"], ["b2d2"],
+                  ["h2e2", "h9g7"], ["h2e2", "h9g7", "h0g2", "i9h9"]]
+        for moves in probes:
+            node = server.book_probe(moves)
+            self.assertIsNotNone(node, moves)
+            board, red = server.rules.replay(moves)
+            side = server.rules.RED if red else server.rules.BLACK
+            legal = set(server.rules.legal_uci(board, side))
+            self.assertTrue(set(node) <= legal, moves)
+            for w in node.values():
+                self.assertGreater(w, 0)
+
+    def test_main_lines_stay_in_book(self):
+        """主流开局主线逐手都在库里（顺炮 / 仙人指路 / 五九炮过河车）。"""
+        lines = [
+            ["h2e2", "h7e7", "h0g2", "h9g7", "i0h0", "i9i8"],
+            ["c3c4", "b7c7", "h2e2", "c9e7", "h0g2"],
+            ["h2e2", "h9g7", "h0g2", "i9h9", "i0h0", "b9c7", "c3c4", "g6g5"],
+        ]
+        for line in lines:
+            for i, uci in enumerate(line):
+                node = server.book_probe(line[:i])
+                self.assertIsNotNone(node, "%s 第 %d 手断链" % (" ".join(line[:i]), i + 1))
+                self.assertIn(uci, node, "%s 第 %d 手不在库" % (" ".join(line[:i]), i + 1))
+
+
+class BookSelection(unittest.TestCase):
+    """首着多样性：镜像合并后按组加权，常见首着都能出现，冷门孤例被挡掉。"""
+
+    SYSTEMS = {"b2e2": "中炮", "c3c4": "仙人指路", "c0e2": "飞相",
+               "b0c2": "起马", "b2f2": "过宫炮", "b2d2": "士角炮",
+               "b0a2": "边马", "b2g2": "冷门"}
+
+    def _system(self, uci):
+        return self.SYSTEMS[min(uci, server.rules.mirror_uci(uci))]
+
+    def test_first_move_diversity(self):
+        node = server.book_probe([])
+        rng = random.Random(2026)
+        counts = collections.Counter(self._system(server.book_pick(node, rng))
+                                     for _ in range(6000))
+        for name in ("中炮", "仙人指路", "飞相", "起马", "过宫炮", "士角炮"):
+            share = counts[name] / 6000.0
+            self.assertGreaterEqual(share, 0.03, "%s 只占 %.1f%%" % (name, share * 100))
+            self.assertLessEqual(share, 0.60, "%s 占 %.1f%%" % (name, share * 100))
+        self.assertEqual(counts["中炮"], max(counts.values()), "中炮应仍是最热首着")
+        self.assertEqual(counts["冷门"] + counts["边马"], 0, "权重不足 2% 的孤例首着不应出现")
+
+    def test_pick_only_returns_legal_and_filtered(self):
+        node = {"h2e2": 100, "b2e2": 20, "c3c4": 50, "a0a1": 1}
+        rng = random.Random(7)
+        picks = {server.book_pick(node, rng) for _ in range(500)}
+        self.assertTrue(picks <= {"h2e2", "b2e2", "c3c4"}, picks)
+
+    def test_book_top_merges_mirrors(self):
+        top = server.book_top({"h2e2": 100, "b2e2": 20, "c3c4": 50})
+        self.assertEqual([c["uci"] for c in top], ["h2e2", "c3c4"])
+        self.assertEqual(top[0]["wvl"], 120)
+        self.assertEqual(top[1]["wvl"], 50)
+
+    def test_book_top_covers_every_selectable_group(self):
+        node = server.book_probe([])
+        rng = random.Random(11)
+        shown = {c["uci"] for c in server.book_top(node)}
+        for _ in range(200):
+            pick = server.book_pick(node, rng)
+            self.assertIn(min(pick, server.rules.mirror_uci(pick)),
+                          {min(u, server.rules.mirror_uci(u)) for u in shown})
+
+
+class BookGuard(unittest.TestCase):
+    """书着质量兜底：触发条件、裁决规则、替换与保留。"""
+
+    def test_risky(self):
+        self.assertTrue(server.book_risky({"h2e2": 1000, "c3c4": 40}, "c3c4"))
+        self.assertFalse(server.book_risky({"h2e2": 1000, "c3c4": 300}, "c3c4"))
+        # 数据很薄：只有选次热着法才复核，选最热着法不花引擎时间
+        self.assertTrue(server.book_risky({"a0a1": 5, "a0a2": 4}, "a0a2"))
+        self.assertFalse(server.book_risky({"a0a1": 5, "a0a2": 4}, "a0a1"))
+        self.assertFalse(server.book_risky({"a0a1": 5}, "a0a1"))          # 单候选没得选
+
+    def test_risky_counts_mirror_group(self):
+        # 起马的两个镜像手各 60，合计 120，已达到最热着的 12%：不该判冷门
+        self.assertFalse(server.book_risky({"h2e2": 1000, "h0g2": 60, "b0c2": 60}, "h0g2"))
+
+    def test_guard_decision_keeps_close_move(self):
+        lines = [{"uci": "h2e2", "score": "cp 40"}, {"uci": "c3c4", "score": "cp 10"}]
+        self.assertEqual(server.guard_decision("c3c4", lines), (True, "h2e2"))
+        self.assertEqual(server.guard_decision("h2e2", lines), (True, "h2e2"))
+
+    def test_guard_decision_replaces_far_move(self):
+        lines = [{"uci": "h2e2", "score": "cp 90"}, {"uci": "c3c4", "score": "cp 10"}]
+        self.assertEqual(server.guard_decision("c3c4", lines), (False, "h2e2"))
+
+    def test_guard_decision_missing_from_top(self):
+        lines = [{"uci": "h2e2", "score": "cp 10"}, {"uci": "c3c4", "score": "cp 5"}]
+        self.assertEqual(server.guard_decision("b2d2", lines), (False, "h2e2"))
+
+    def test_guard_decision_exact_score(self):
+        # 掉出前 N 但有定向评分：分差在阈值内保留，超阈值替换
+        lines = [{"uci": "h2e2", "score": "cp 30"}, {"uci": "c3c4", "score": "cp 10"}]
+        self.assertEqual(server.guard_decision("b2d2", lines, "cp 5"), (True, "h2e2"))
+        self.assertEqual(server.guard_decision("b2d2", lines, "cp -40"), (False, "h2e2"))
+
+    def test_guard_decision_mate(self):
+        lines = [{"uci": "h2e2", "score": "mate 3"}, {"uci": "c3c4", "score": "cp 10"}]
+        self.assertEqual(server.guard_decision("c3c4", lines)[0], False)
+
+    def test_guard_decision_empty_keeps_book(self):
+        self.assertEqual(server.guard_decision("c3c4", []), (True, "c3c4"))
+
+    def _with_guard(self, lines, exact, fn):
+        orig_s, orig_v = server.book_guard_search, server.book_guard_score
+        server.book_guard_search = lambda moves, level: lines
+        server.book_guard_score = lambda moves, pick, level: exact
+        try:
+            return fn()
+        finally:
+            server.book_guard_search, server.book_guard_score = orig_s, orig_v
+
+    def test_book_choose_verified(self):
+        node = {"h2e2": 1000, "c3c4": 40}      # c3c4 只占 4%，会触发复核
+        lines = [{"uci": "h2e2", "score": "cp 40"}, {"uci": "c3c4", "score": "cp 20"}]
+        best, state, out = self._with_guard(
+            lines, None, lambda: server.book_choose(["h2e2"], node, 3,
+                                                    rng=_FixedRng([0.9, 0.5])))
+        self.assertEqual((best, state), ("c3c4", "verified"))
+        self.assertEqual(out, lines)
+
+    def test_book_choose_fallback(self):
+        node = {"h2e2": 1000, "c3c4": 40}
+        lines = [{"uci": "h2e2", "score": "cp 60"}, {"uci": "c3c4", "score": "cp 0"}]
+        best, state, _ = self._with_guard(
+            lines, None, lambda: server.book_choose(["h2e2"], node, 3,
+                                                    rng=_FixedRng([0.9, 0.5])))
+        self.assertEqual((best, state), ("h2e2", "fallback"))
+
+    def test_book_choose_uses_targeted_score(self):
+        # 书着掉出前 3，但定向评分只差 30cp：保留书着（不误伤正常书着）
+        node = {"h2e2": 1000, "c3c4": 40}
+        lines = [{"uci": "h2e2", "score": "cp 30"}, {"uci": "g3g4", "score": "cp 10"}]
+        best, state, _ = self._with_guard(
+            lines, "cp 0", lambda: server.book_choose(["h2e2"], node, 3,
+                                                     rng=_FixedRng([0.9, 0.5])))
+        self.assertEqual((best, state), ("c3c4", "verified"))
+
+    def test_book_choose_skips_guard_for_hot_move(self):
+        node = {"h2e2": 1000, "c3c4": 900}    # 9 成热度，不该花引擎时间
+        best, state, lines = self._with_guard(
+            None, None, lambda: server.book_choose(["h2e2"], node, 3,
+                                                   rng=_FixedRng([0.9, 0.5])))
+        self.assertEqual(state, "ok")
+        self.assertEqual(lines, None)
+        self.assertIn(best, node)
+
+    def test_book_choose_keeps_book_when_engine_fails(self):
+        node = {"h2e2": 1000, "c3c4": 40}
+        best, state, lines = self._with_guard(
+            None, None, lambda: server.book_choose(["h2e2"], node, 3,
+                                                   rng=_FixedRng([0.9, 0.5])))
+        self.assertEqual(state, "ok")          # 复核拿不到结果 -> 保留书着
+        self.assertEqual(best, "c3c4")
 
 
 @unittest.skipUnless(api_alive(), "本机服务未启动，跳过接口测试")

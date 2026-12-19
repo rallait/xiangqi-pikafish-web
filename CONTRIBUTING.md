@@ -26,8 +26,9 @@ python gui-web/server.py
 | `gui-web/index.html` | 前端全部代码：HTML + CSS + JS 单文件，零依赖、零构建 |
 | `gui-web/index-en.html` | 英文界面（棋子汉字与中文记谱保留） |
 | `gui-web/server.py` | 本地 HTTP 服务 + UCI 引擎桥，仅用 Python 标准库 |
-| `gui-web/book_tree.json` | 开局树（约 5 MB，由 `BOOK.DAT` 生成，勿手工编辑） |
-| `gui-web/build_book.py` | 开局库构建脚本 |
+| `gui-web/book_tree.json` | 开局库（约 245 KB，10,841 个局面；由 `BOOK.DAT` 生成，勿手工编辑） |
+| `gui-web/build_book.py` | 开局库构建脚本（`python gui-web/build_book.py` 重新生成） |
+| `gui-web/xiangqi_rules.py` | 规则与局面哈希（Zobrist），构建脚本与服务端共用 |
 | `gui-web/sw.js`、`manifest.json` | PWA 离线缓存与安装信息 |
 | `engine/` | Pikafish 引擎二进制与 NNUE 权重（**第三方，GPL-3.0**） |
 | `tests/` | 回归测试 |
