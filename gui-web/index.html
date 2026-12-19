@@ -3505,9 +3505,16 @@ function renderCandidates(cands, played, bookMode) {
   const pvsEl = document.getElementById("pvs");
   if (bookMode) {
     const tot = cands.reduce((s, c) => s + (c.wvl || 0), 0) || 1;
+    // 库候选按"镜像组"展示：AI 实际走的那手可能是同组里的另一侧镜像
+    // （面板上代表手是炮八平五、AI 实际走炮二平五），必须用 alts 才能标出选中态
+    const hitOf = c => c.uci === played || (c.alts || []).indexOf(played) >= 0;
     pvsEl.innerHTML = `<b>开局库候选</b>（职业实战出现频率 · 左右镜像已合并 · 点击候选可改走该手）<br>` +
-      cands.map(c => `<div class="cand${c.uci === played ? " picked" : ""}" data-uci="${c.uci}">` +
-        `${c.uci === played ? "✅" : "　"} ${pvToCn(c.uci, 1) || c.uci}（约 ${Math.round(c.wvl / tot * 100)}%）</div>`).join("");
+      cands.map(c => {
+        const hit = hitOf(c);
+        const alt = hit && c.uci !== played ? `（实走 ${pvToCn(played, 1) || played}）` : "";
+        return `<div class="cand${hit ? " picked" : ""}" data-uci="${c.uci}">` +
+          `${hit ? "✅" : "　"} ${pvToCn(c.uci, 1) || c.uci}${alt}（约 ${Math.round(c.wvl / tot * 100)}%）</div>`;
+      }).join("");
   } else {
     pvsEl.innerHTML = `<b>AI 候选着法</b>（我方视角 · 点击候选可改走该手）<br>` +
       cands.map((c, i) => `<div class="cand${c.uci === played ? " picked" : ""}" data-uci="${c.uci}">` +

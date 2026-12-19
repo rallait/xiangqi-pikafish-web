@@ -28,7 +28,7 @@ class BookData(unittest.TestCase):
         cls.positions = cls.doc["positions"]
 
     def test_schema(self):
-        self.assertEqual(self.doc.get("version"), 2)
+        self.assertEqual(self.doc.get("format"), 2)
         self.assertEqual(self.doc.get("max_ply"), 24)
         self.assertGreater(len(self.positions), 10000)
         for key, node in self.positions.items():
@@ -65,6 +65,64 @@ class BookData(unittest.TestCase):
         for uci in ("h2e2", "b2e2", "c3c4", "g3g4", "c0e2", "g0e2",
                     "b0c2", "h0g2", "h2d2", "b2f2", "b2d2", "h2f2"):
             self.assertIn(uci, node)
+
+
+class BookFormat(unittest.TestCase):
+    """格式版本：旧 v1 库必须"明确报错 + 纯引擎可用"，不能静默变成空库。"""
+
+    def _write(self, payload):
+        import tempfile
+        f = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False, encoding="utf-8")
+        if isinstance(payload, str):
+            f.write(payload)
+        else:
+            json.dump(payload, f, ensure_ascii=False)
+        f.close()
+        self.addCleanup(os.unlink, f.name)
+        return f.name
+
+    def test_current_file_loads(self):
+        positions, max_ply, err = server.load_book(server.BOOK_FILE)
+        self.assertIsNone(err)
+        self.assertEqual(len(positions), 10841)
+        self.assertEqual(max_ply, 24)
+
+    def test_v1_book_reports_instead_of_empty(self):
+        # 旧版是按着法序列做键的字典（没有 format / positions）
+        path = self._write({"": {"h2e2": 1473}, "h2e2 h9g7": {"h0g2": 955}})
+        positions, _max_ply, err = server.load_book(path)
+        self.assertEqual(positions, {})
+        self.assertIn("v1", err)
+        self.assertIn("build_book.py", err)
+
+    def test_unknown_format_reports(self):
+        path = self._write({"format": 3, "positions": {"00000000": {"h2e2": 1}}})
+        positions, _max_ply, err = server.load_book(path)
+        self.assertEqual(positions, {})
+        self.assertIn("format", err)
+        self.assertIn("build_book.py", err)
+
+    def test_engine_only_mode_still_works(self):
+        """旧库被拒后，服务端各查询接口仍能正常降级（不抛异常、走引擎）。"""
+        old = server.BOOK_TREE, server.BOOK_ERROR
+        try:
+            server.BOOK_TREE = {}
+            server.BOOK_ERROR = "stub"
+            self.assertIsNone(server.book_probe([]))       # 查库直接落空
+            self.assertEqual(server.book_top({}), [])
+        finally:
+            server.BOOK_TREE, server.BOOK_ERROR = old
+
+    def test_broken_json_reports(self):
+        path = self._write("{not json")
+        positions, _max_ply, err = server.load_book(path)
+        self.assertEqual(positions, {})
+        self.assertIn("JSON", err)
+
+    def test_missing_file_reports(self):
+        positions, _max_ply, err = server.load_book("/nonexistent/book_tree.json")
+        self.assertEqual(positions, {})
+        self.assertIn("找不到", err)
 
 
 class RulesParity(unittest.TestCase):

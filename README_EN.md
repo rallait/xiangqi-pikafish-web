@@ -93,15 +93,20 @@ Your browser should open <http://127.0.0.1:8731> automatically (open it manually
 
 ```json
 {
-  "":            {"c3c4": 546, "b2e2": 1473, "c0e2": 311, ...},
-  "c3c4":        {"h9g7": 50, "b7c7": 149, "g6g5": 57, ...},
-  "c3c4 h9g7":   {"g3g4": 34, "b0c2": 38, ...}
+  "format": 2,
+  "max_ply": 24,
+  "positions": {
+    "052656d5": {"c3c4": 546, "b2e2": 1473, "c0e2": 311, ...},
+    "7d1c9a04": {"h9g7": 50, "b7c7": 149, "g6g5": 57, ...}
+  }
 }
 ```
 
-- **Key**: the move sequence from the initial position, in UCI-style coordinate notation (e.g. `h2e2`), space-separated; the empty string `""` is the start position
-- **Value**: `{next_move: weight}` where the weight comes from Eleeye's professional game statistics — pick weighted-randomly or by rank
-- **Lookup**: use the current move sequence as the key; on a miss, fall back to the engine
+- **format**: book format version, always `2` (position-keyed). The old v1 (move-sequence-keyed) file is rejected at startup: the reason is printed in the console and returned as `book_error` by `/health`, telling you to re-run `build_book.py`
+- **Key**: the position key — Zobrist `lock1` of ElephantEye / `BOOK.DAT` (8 lowercase hex digits). Different move orders that reach the same position (transpositions) share one entry
+- **Value**: `{next_move: weight}` in UCI coordinates (e.g. `h2e2` = cannon to the centre file); weights come from Eleeye's professional game statistics
+- **Lookup**: replay the moves from the initial position, hash the board, look it up; on a miss, look up the left-right mirrored position and mirror the moves back. The server also filters illegal moves before returning them
+- **Size**: 12,081 entries / 10,841 positions, covering the first 12 rounds (`max_ply = 24`); regenerate with `python gui-web/build_book.py`
 
 Coordinate system: `a0` is the bottom-left corner from Red's perspective; files `a`–`i`, ranks `0`–`9` — same convention as Pikafish.
 
@@ -112,7 +117,7 @@ engine/          Pikafish binaries (Windows/Linux/macOS/Android) + NNUE weights 
 gui-web/         Web UI and server
   index.html     Single-file frontend (SVG board, rule engine, animations, themes)
   server.py      HTTP server + UCI engine bridge (book, MultiPV candidates, perpetual-check avoidance)
-  book_tree.json Opening book (51,101 nodes, generated from BOOK.DAT)
+  book_tree.json Opening book (10,841 positions, generated from BOOK.DAT)
   build_book.py  BOOK.DAT → book_tree.json converter
 docs/            Screenshots
 tests/           Automated regression tests
@@ -131,7 +136,7 @@ node tests/test_rules.js                      # pure rule regression
 python -m unittest discover -s tests -v       # server; API cases skip when the server is down
 ```
 
-Rule tests extract the pure functions from `gui-web/index.html` and run them in Node without a DOM. Server tests cover book lookups, difficulty scaling, score parsing, and the `/health`, `/progress`, `/stop` and `/ai` (with `fen`) endpoints.
+Rule tests extract the pure functions from `gui-web/index.html` and run them in Node without a DOM. Server tests cover book lookups, difficulty scaling, score parsing, illegal-move/FEN rejection (400, engine process must survive), and the `/health`, `/progress`, `/stop` and `/ai` (with `fen`) endpoints.
 
 ## Licenses
 

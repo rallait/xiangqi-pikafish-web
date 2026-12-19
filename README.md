@@ -94,7 +94,7 @@ cd xiangqi-pikafish-web
 
 ```json
 {
-  "version": 2,
+  "format": 2,
   "max_ply": 24,
   "positions": {
     "052656d5": {"c3c4": 546, "b2e2": 1473, "c0e2": 311, ...},
@@ -103,6 +103,7 @@ cd xiangqi-pikafish-web
 }
 ```
 
+- **format**：库格式版本，固定为 `2`（按局面键索引）。旧版 v1 按"着法序列"索引，服务端会拒绝加载并在启动日志和 `/health` 的 `book_error` 里提示重跑 `build_book.py`
 - **key**：局面键，即 ElephantEye / BOOK.DAT 的 Zobrist `lock1`（8 位小写十六进制）。同一局面的不同着法顺序（转置）算同一个键，所以 `炮二平五 马8进7 马二进三` 与 `马二进三 马8进7 炮二平五` 共用一条记录
 - **value**：`{下一着: 权重}`，UCI 坐标着法（如 `h2e2` = 炮二平五）；权重来自 Eleeye 职业比赛对局统计，可按权重随机/排序选着
 - 查询方式：从初始局面重放当前着法序列得到棋盘，算 `lock1` 查表；直接查不到时再查左右镜像局面（把返回着法镜像回来）。服务端还会用完整规则过滤一次非法着法
@@ -138,7 +139,7 @@ node tests/test_rules.js                      # 纯规则回归，零依赖
 python -m unittest discover -s tests -v       # 服务端；接口用例在服务未启动时自动跳过
 ```
 
-规则测试直接从 `gui-web/index.html` 抽取纯函数执行，不依赖 DOM；服务端测试覆盖开局库查询、难度加时、评分换算，以及 `/health`、`/progress`、`/stop`、带 `fen` 的 `/ai` 接口。
+规则测试直接从 `gui-web/index.html` 抽取纯函数执行，不依赖 DOM；服务端测试覆盖开局库查询、难度加时、评分换算、非法着法与非法 FEN 拦截（返回 400 且引擎进程不能被搞挂），以及 `/health`、`/progress`、`/stop`、带 `fen` 的 `/ai` 接口。
 
 ## 许可
 

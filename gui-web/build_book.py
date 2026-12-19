@@ -32,7 +32,7 @@ import xiangqi_rules as xr  # noqa: E402
 BOOK_DAT = os.path.join(HERE, "BOOK.DAT")
 OUT_FILE = os.path.join(HERE, "book_tree.json")
 MAX_PLY = 24          # 开局库只覆盖前 12 回合（24 个半回合）
-BOOK_VERSION = 2
+BOOK_FORMAT = 2       # 2 = 按"局面键"索引（v1 是旧的"着法序列"索引）
 
 
 def load_records(path):
@@ -129,7 +129,7 @@ def main():
     print("库内可达局面：%d（有库记录 %d，最大 %d 手），边 %d，非法着法 0"
           % (stats["positions"], stats["covered"], stats["max_ply"], stats["edges"]))
 
-    doc = {"version": BOOK_VERSION, "max_ply": MAX_PLY, "positions": positions}
+    doc = {"format": BOOK_FORMAT, "max_ply": MAX_PLY, "positions": positions}
     with open(OUT_FILE, "w", encoding="utf-8") as f:
         json.dump(doc, f, ensure_ascii=False, separators=(",", ":"))
     print("已写出 %s：%d 字节，%d 个局面，%d 条候选着法"

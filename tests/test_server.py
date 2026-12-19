@@ -9,6 +9,7 @@ import os
 import random
 import sys
 import unittest
+import urllib.error
 import urllib.request
 
 GUI_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "gui-web")
@@ -27,6 +28,21 @@ def api_post(path, payload):
     )
     with urllib.request.urlopen(req, timeout=30) as r:
         return server.json.loads(r.read().decode("utf-8"))
+
+
+def api_post_raw(path, payload):
+    """返回 (HTTP 状态码, JSON)。4xx/5xx 不抛异常，方便断言错误响应。"""
+    req = urllib.request.Request(
+        API + path,
+        data=server.json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return r.status, server.json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        return e.code, server.json.loads(e.read().decode("utf-8"))
 
 
 def api_alive():
@@ -90,6 +106,85 @@ class PureFunctions(unittest.TestCase):
     def test_cand_list_empty(self):
         self.assertEqual(server.cand_list([]), [])
         self.assertEqual(server.cand_list([{"score": "cp 1", "pv": ""}]), [])
+
+
+class RequestValidation(unittest.TestCase):
+    """引擎入口的着法/FEN 校验：非法输入必须在这里被拦下。
+
+    Pikafish 收到非法着法会打印 "CRITICAL ERROR ... Illegal move" 并退出进程，
+    看门狗重启期间所有请求失败——所以校验放在服务端，返回 400 而不是 500。
+    """
+
+    # 双将同列、中间只有一个红炮：把炮挪开就是"将帅照面"，属于送将
+    FACE_FEN = "4k4/9/9/9/9/4C4/9/9/9/4K4 w - - 0 1"
+
+    def _err(self, body, fen=None):
+        with self.assertRaises(server.BadRequest) as cm:
+            server.check_moves(body, fen)
+        return cm.exception
+
+    def test_legal_sequence_passes(self):
+        moves, board, red = server.check_moves({"moves": [" h2e2 ", "h9g7", "h0g2"]})
+        self.assertEqual(moves, ["h2e2", "h9g7", "h0g2"])            # 自动去空白
+        self.assertEqual((board, red), server.rules.replay(moves))
+
+    def test_empty_moves_allowed(self):
+        moves, board, red = server.check_moves({})
+        self.assertEqual(moves, [])
+        self.assertTrue(red)
+        self.assertEqual(board, server.rules.parse_fen(server.rules.START_FEN)[0])
+
+    def test_illegal_destination(self):
+        ex = self._err({"moves": ["a0a9"]})                          # 复现苏芮报告的用例
+        self.assertEqual(ex.code, "illegal_move")
+        self.assertEqual(ex.extra.get("ply"), 1)
+        self.assertIn("a0a9", ex.message)
+
+    def test_opponent_piece(self):
+        ex = self._err({"moves": ["h9g7"]})                          # 红方回合走黑马
+        self.assertEqual(ex.code, "illegal_move")
+        self.assertIn("对方", ex.message)
+
+    def test_bad_syntax(self):
+        self.assertEqual(self._err({"moves": ["zz99"]}).code, "invalid_move")
+        self.assertEqual(self._err({"moves": [123]}).code, "invalid_move")
+        self.assertEqual(self._err({"moves": "h2e2"}).code, "invalid_moves")
+        self.assertEqual(self._err({"moves": ["m"] * 600}).code, "too_many_moves")
+
+    def test_self_check_rejected(self):
+        ex = self._err({"moves": ["e4d4"]}, self.FACE_FEN)           # 挪开中炮 -> 照面
+        self.assertEqual(ex.code, "illegal_move")
+        self.assertIn("将军", ex.message)
+        # 同一列挪动仍挡着，合法
+        moves, _b, _r = server.check_moves({"moves": ["e4e5"]}, self.FACE_FEN)
+        self.assertEqual(moves, ["e4e5"])
+
+    def test_capture_king_rejected(self):
+        # 已经处于"能直接吃对方将"的局面本身不成立，但兜底仍要挡住吃将
+        board, red = server.rules.parse_fen("4k4/4R4/9/9/9/9/9/9/9/4K4 w - - 0 1")
+        nb, why = server.check_move(board, red, "e8e9")
+        self.assertIsNone(nb)
+        self.assertIn("不能吃将", why)
+
+    def test_check_fen(self):
+        self.assertIsNone(server.check_fen({}))
+        self.assertIsNone(server.check_fen({"fen": ""}))
+        self.assertEqual(server.check_fen({"fen": self.FACE_FEN}), self.FACE_FEN)
+        for bad in ("9/9/9", "garbage", 123):
+            with self.assertRaises(server.BadRequest) as cm:
+                server.check_fen({"fen": bad})
+            self.assertEqual(cm.exception.code, "invalid_fen")
+
+    def test_filter_legal(self):
+        board, red = server.rules.parse_fen(server.rules.START_FEN)
+        keep = server.filter_legal(["h2e2", "a0a9", "zz99"], board, red)
+        self.assertEqual(keep, ["h2e2"])
+
+    def test_book_top_alts_covers_mirror(self):
+        top = server.book_top({"h2e2": 100, "b2e2": 20, "c3c4": 50})
+        self.assertEqual(top[0]["uci"], "h2e2")
+        self.assertEqual(sorted(top[0]["alts"]), ["b2e2", "h2e2"])
+        self.assertEqual(top[1]["alts"], ["c3c4"])
 
 
 class _FixedRng:
@@ -297,6 +392,57 @@ class BookGuard(unittest.TestCase):
                                                    rng=_FixedRng([0.9, 0.5])))
         self.assertEqual(state, "ok")          # 复核拿不到结果 -> 保留书着
         self.assertEqual(best, "c3c4")
+
+
+@unittest.skipUnless(api_alive(), "本机服务未启动，跳过接口测试")
+class LiveRequestValidation(unittest.TestCase):
+    """真接口回归：非法输入必须 400，且引擎进程不能被搞挂（PID 不变、无重启）。"""
+
+    FACE_FEN = RequestValidation.FACE_FEN
+
+    def _health(self):
+        with urllib.request.urlopen(API + "/health", timeout=5) as r:
+            return server.json.loads(r.read().decode("utf-8"))
+
+    def test_bad_moves_return_400_and_engine_survives(self):
+        pid = self._health().get("engine_pid")
+        self.assertIsInstance(pid, int)
+        cases = [
+            ("/ai", {"moves": ["a0a9"]}, "illegal_move"),                 # 苏芮复现用例
+            ("/ai", {"moves": ["h9g7"]}, "illegal_move"),                 # 走对方的子
+            ("/ai", {"moves": ["zz99"]}, "invalid_move"),                 # 格式错
+            ("/ai", {"moves": [12]}, "invalid_move"),                     # 类型错
+            ("/ai", {"moves": "h2e2"}, "invalid_moves"),                  # 不是数组
+            ("/ai", {"moves": [], "fen": "9/9/9"}, "invalid_fen"),        # FEN 非法
+            ("/ai", {"moves": ["e4d4"], "fen": self.FACE_FEN}, "illegal_move"),  # 送将
+            ("/analyze", {"moves": ["a0a9"]}, "illegal_move"),
+            ("/ai_theme", {"moves": ["a0a9"], "allow": ["h2e2"]}, "illegal_move"),
+            ("/ai_theme", {"moves": [], "allow": ["a0a9"]}, "invalid_allow"),
+            ("/ai_exclude", {"moves": ["a0a9"]}, "illegal_move"),
+        ]
+        for path, payload, code in cases:
+            status, data = api_post_raw(path, payload)
+            self.assertEqual(status, 400, (path, payload, data))
+            self.assertFalse(data["ok"], (path, payload, data))
+            self.assertEqual(data["code"], code, (path, payload, data))
+            self.assertTrue(data["error"], (path, payload, data))
+            self.assertIsInstance(data["error"], str)
+        # 引擎进程没换（PID 不变 => 没被看门狗重启过），且服务仍能正常出招
+        self.assertEqual(self._health().get("engine_pid"), pid)
+        ok = api_post("/ai", {"moves": [], "level": 1, "nobook": True})
+        self.assertTrue(ok["ok"], ok)
+        self.assertEqual(len(ok["best"]), 4, ok)
+        self.assertEqual(self._health().get("engine_pid"), pid)
+
+    def test_book_error_reported_when_unavailable(self):
+        data = self._health()
+        # 正常部署下没有库错误；有错时必须是可读文案而不是空库
+        if server.BOOK_ERROR:
+            self.assertIn("build_book.py", data["book_error"])
+        else:
+            self.assertIsNone(data["book_error"])
+            self.assertEqual(data["book_format"], 2)
+            self.assertEqual(data["book"], 10841)
 
 
 @unittest.skipUnless(api_alive(), "本机服务未启动，跳过接口测试")

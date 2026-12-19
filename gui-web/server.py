@@ -75,15 +75,51 @@ RNG = random.Random()
 import xiangqi_rules as rules  # noqa: E402
 
 BOOK_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "book_tree.json")
+BOOK_FORMAT = 2     # 2 = 按"局面键"索引（v1 是旧的"着法序列"索引，不能混用）
 BOOK_TREE = {}
 BOOK_MAX_PLY = 24   # 库只覆盖前 12 回合
-try:
-    with open(BOOK_FILE, "r", encoding="utf-8") as _f:
-        _book = json.load(_f)
-    BOOK_TREE = _book.get("positions") or {}
-    BOOK_MAX_PLY = int(_book.get("max_ply") or BOOK_MAX_PLY)
-except (OSError, ValueError, TypeError):
-    BOOK_TREE = {}
+BOOK_ERROR = None   # 非 None：开局库不可用，服务降级为纯引擎模式
+
+
+def load_book(path):
+    """读取 book_tree.json -> (positions, max_ply, error)。
+
+    只接受 `format == 2`。旧版（v1，按着法序列索引）如果被静默当成"空库"，
+    用户只会看到"开局库 0 局面"、AI 再也不走套路，却查不出原因——所以这里
+    返回明确的错误文案：启动日志会打印，/health 也会带 `book_error` 字段，
+    同时服务照常以纯引擎模式工作（不阻塞对弈）。
+    """
+    name = os.path.basename(path)
+    regen = "请重新运行 python gui-web/build_book.py 生成新版 book_tree.json"
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            doc = json.load(f)
+    except OSError:
+        return {}, 24, "找不到 %s（开局库停用，AI 只用引擎）" % name
+    except (ValueError, UnicodeDecodeError):
+        return {}, 24, "%s 不是合法 JSON：%s" % (name, regen)
+    if not isinstance(doc, dict):
+        return {}, 24, "%s 顶层必须是对象：%s" % (name, regen)
+    fmt = doc.get("format")
+    if fmt != BOOK_FORMAT:
+        if fmt is None and "positions" not in doc:
+            return {}, 24, ("%s 是旧版格式 v1（按着法序列索引，没有 \"format\": 2），"
+                            "已停用开局库：%s" % (name, regen))
+        return {}, 24, ("%s 格式版本不支持（format=%r，需要 %d），已停用开局库：%s"
+                        % (name, fmt, BOOK_FORMAT, regen))
+    positions = doc.get("positions")
+    if not isinstance(positions, dict) or not positions:
+        return {}, 24, "%s 的 positions 为空，已停用开局库：%s" % (name, regen)
+    try:
+        max_ply = int(doc.get("max_ply") or 24)
+    except (TypeError, ValueError):
+        max_ply = 24
+    return positions, max_ply, None
+
+
+BOOK_TREE, BOOK_MAX_PLY, BOOK_ERROR = load_book(BOOK_FILE)
+if BOOK_ERROR:
+    print("[book] %s" % BOOK_ERROR, flush=True)
 
 # ---- 开局库选着参数（改动见下方 book_pick 注释）----
 BOOK_MIN_SHARE = 0.02      # 候选组权重至少要占本节点最热组的 2%，挡掉孤例冷门着法
@@ -193,14 +229,18 @@ def book_rows(node):
 
 
 def book_top(node, k=BOOK_TOP_GROUPS):
-    """给前端展示的候选（合并镜像后按组权重），[{"uci", "wvl"}]。
+    """给前端展示的候选（合并镜像后按组权重），[{"uci", "wvl", "alts"}]。
 
     展示范围与 book_pick 的候选组完全一致，保证"AI 实际走的那手"一定在列表里
-    （前端候选列表支持点击改走，解说也会按排名给理由）。"""
+    （前端候选列表支持点击改走，解说也会按排名给理由）。
+    `alts` 是这一组里的全部具体着法（互为左右镜像）：UI 用它给"实际走的那手"
+    打选中标记——代表手是炮八平五、AI 实际走的是炮二平五时也能对上号。
+    """
     out = []
     for moves in book_rows(node)[:k]:
-        rep = max(moves, key=lambda uw: uw[1])[0]
-        out.append({"uci": rep, "wvl": sum(w for _, w in moves)})
+        ranked = sorted(moves, key=lambda uw: -uw[1])
+        out.append({"uci": ranked[0][0], "wvl": sum(w for _, w in moves),
+                    "alts": [u for u, _ in ranked]})
     return out
 
 
@@ -505,6 +545,113 @@ def _cannon_path(board, c, r, tc, tr):
         x += dc
         y += dr
     return screens == 1
+
+
+class BadRequest(Exception):
+    """请求本身有问题（400）：不再发给引擎，直接把原因回给前端。"""
+
+    def __init__(self, code, message, **extra):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.extra = extra
+
+    def payload(self):
+        return {"ok": False, "code": self.code, "error": self.message, **self.extra}
+
+
+def check_fen(body):
+    """校验请求里的摆谱 FEN：None/"" 表示用开局局面；不合法抛 BadRequest。"""
+    raw = body.get("fen")
+    if raw is None or raw == "":
+        return None
+    if not isinstance(raw, str):
+        raise BadRequest("invalid_fen", "fen 必须是字符串（FEN 局面）")
+    fen = raw.strip()
+    if not fen or len(fen) > 200 or "/" not in fen:
+        raise BadRequest("invalid_fen", "fen 格式不正确（应为 10 行、以 / 分隔的 FEN）")
+    # 皮卡鱼遇到非法局面（仕出九宫/相过河/兵站错线/将帅照面/先手已能吃将）
+    # 会打印 CRITICAL ERROR 并直接退出进程，之后所有引擎调用全部失败
+    bad = validate_setup_fen(fen)
+    if bad:
+        raise BadRequest("invalid_fen", "摆谱局面不合法：" + bad)
+    return fen
+
+
+def check_move(board, red, uci):
+    """一手着法能否走 -> (新棋盘, None)；不能走 -> (None, 中文原因)。"""
+    sq = rules.move_to_sq(uci)
+    if sq is None:
+        return None, "不是合法的 UCI 坐标"
+    frm, to = sq
+    side = rules.RED if red else rules.BLACK
+    piece = board[frm]
+    if piece is None:
+        return None, "起点 %s 没有棋子" % uci[:2]
+    if rules.side_of(piece) != side:
+        return None, "现在该%s走棋，%s 上是对方的棋子" % ("红方" if red else "黑方", uci[:2])
+    target = board[to]
+    if target is not None and target.upper() == "K":
+        return None, "不能吃将/帅（上一手已让对方处于被将状态，局面不成立）"
+    if to not in rules.pseudo_moves(board, frm, side):
+        return None, "这枚棋子不能这样走"
+    nb = rules.apply_move(board, frm, to)
+    if rules.king_attacked(nb, side):
+        return None, "走后自己的将/帅被将军（含将帅照面）"
+    return nb, None
+
+
+def check_moves(body, fen=None):
+    """校验并规范化请求里的 moves，返回 (moves, 走完后的 board, red_to_move)。
+
+    校验覆盖：数组类型、UCI 格式、起点是否有子、是否当前行棋方的子、走法是否
+    符合规则、走后是否被将军/吃将。任何一条不过都抛 BadRequest(400)。
+
+    为什么必须在服务端拦：Pikafish 收到非法着法（如 a0a9）会打印
+    "CRITICAL ERROR ... Illegal move" 并直接退出进程，看门狗重启期间所有请求
+    都失败，前端只能报"引擎错误"。前端虽然也校验，但手工调 API、缓存页面、
+    请求竞态都可能送进非法着法，所以引擎入口必须再挡一道。
+    """
+    raw = body.get("moves")
+    if raw is None:
+        raw = []
+    if not isinstance(raw, (list, tuple)):
+        raise BadRequest("invalid_moves", "moves 必须是字符串数组")
+    if len(raw) > 512:
+        raise BadRequest("too_many_moves", "着法过多（上限 512 手）")
+    board, red = rules.parse_fen(fen or rules.START_FEN)
+    out = []
+    for i, m in enumerate(raw):
+        ply = i + 1
+        if not isinstance(m, str):
+            raise BadRequest("invalid_move", "第 %d 手不是字符串" % ply, ply=ply)
+        uci = m.strip()
+        if not UCI_RE.match(uci):
+            raise BadRequest("invalid_move",
+                             "第 %d 手 %r 不是合法 UCI（形如 h2e2）" % (ply, m),
+                             ply=ply, move=m)
+        nb, why = check_move(board, red, uci)
+        if why:
+            raise BadRequest("illegal_move",
+                             "第 %d 手 %s 非法：%s" % (ply, uci, why),
+                             ply=ply, move=uci)
+        board, red = nb, not red
+        out.append(uci)
+    return out, board, red
+
+
+def legal_uci_set(board, red):
+    return set(rules.legal_uci(board, rules.RED if red else rules.BLACK))
+
+
+def filter_legal(moves, board, red):
+    """把附带的着法列表（searchmoves/allow/exclude）里当前局面走不了的滤掉。
+
+    这些字符串同样会原样发给引擎的 `go ... searchmoves`，留着非法着法有把引擎
+    搞挂的风险；滤掉只会让候选变少，不会让 AI 走出不合规的棋。
+    """
+    legal = legal_uci_set(board, red)
+    return [m for m in moves if m in legal]
 
 
 def cand_list(lines, k=3):
@@ -1019,7 +1166,9 @@ class Handler(BaseHTTPRequestHandler):
             e = get_engine()
             self._json({"ok": True, "engine": e.name, "nnue": e.nnue,
                         "nnue_ok": e.nnue_ok, "threads": THREADS, "hash": HASH_MB,
-                        "book": len(BOOK_TREE)})
+                        "book": len(BOOK_TREE), "book_format": BOOK_FORMAT,
+                        "book_error": BOOK_ERROR,
+                        "engine_pid": getattr(e.proc, "pid", None)})
         elif self.path.split("?")[0] in STATIC_FILES:
             fname, ctype = STATIC_FILES[self.path.split("?")[0]]
             path = os.path.join(os.path.dirname(os.path.abspath(__file__)), fname)
@@ -1058,17 +1207,6 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             path = self.path.split("?")[0]
-            # 摆谱导入的局面：前端传基准 FEN，引擎用 position fen 重放，而不是 startpos
-            fen = body.get("fen")
-            if not isinstance(fen, str) or "/" not in fen or len(fen) > 200:
-                fen = None
-            if fen and path != "/stop":
-                # 皮卡鱼收到非法局面会打印 CRITICAL ERROR 并直接退出进程，
-                # 之后所有引擎调用全部失败——必须在发给引擎前拦死
-                bad = validate_setup_fen(fen)
-                if bad:
-                    self._json({"ok": False, "error": "摆谱局面不合法：" + bad}, 400)
-                    return
             if path == "/stop":
                 # 不等搜索锁：直接往引擎写 stop，让当前 go 提前吐出 bestmove
                 e = ENGINE
@@ -1076,7 +1214,8 @@ class Handler(BaseHTTPRequestHandler):
                     e.request_stop()
                 self._json({"ok": True})
             elif path == "/ai":
-                moves = uci_list(body.get("moves"), 512)
+                fen = check_fen(body)
+                moves, board, red = check_moves(body, fen)
                 level = clamp_int(body.get("level"), 3, LEVEL_MIN, LEVEL_MAX)
                 # 截图导入的局面带 nobook：跳过职业开局库，直接引擎分析当前形势
                 # （带 fen 的摆谱局面无法用 startpos 重放，同样不走库）
@@ -1096,20 +1235,24 @@ class Handler(BaseHTTPRequestHandler):
                                 "candidates": book_top(node)})
                     return
                 mt = adapt_mt(level, moves)
-                sm = uci_list(body.get("searchmoves"), 64)
+                sm = filter_legal(uci_list(body.get("searchmoves"), 64), board, red)
                 res = engine_call(lambda e: e.play(moves, mt, sm or None, 3,
                                                    fen=fen, level=level))
                 lines = res.pop("lines", None) or []
                 res["candidates"] = cand_list(lines)
                 self._json({"ok": True, **res})
             elif path == "/ai_theme":
-                moves = uci_list(body.get("moves"), 512)
+                fen = check_fen(body)
+                moves, board, red = check_moves(body, fen)
                 level = clamp_int(body.get("level"), 3, LEVEL_MIN, LEVEL_MAX)
-                allow = uci_list(body.get("allow"), 10)
                 force = bool(body.get("force"))
-                exclude = uci_list(body.get("exclude"), 12)
+                # 套路白名单来自前端常量，可能含当前局面走不了的着法：
+                # 一律滤掉再发给引擎（searchmoves 带非法着法同样可能让引擎退出）
+                allow = filter_legal(uci_list(body.get("allow"), 10), board, red)
+                exclude = filter_legal(uci_list(body.get("exclude"), 12), board, red)
                 if not allow:
-                    self._json({"ok": False, "error": "empty allow list"}, 400)
+                    self._json({"ok": False, "code": "invalid_allow",
+                                "error": "allow 中没有当前局面的合法着法"}, 400)
                     return
                 # 职业开局库优先：套路着法与库候选取交集，按库权重选；无交集再走引擎 MultiPV
                 # （套路是用户显式选择，这里不做质量替换，只保证不会走出套路外的着法）
@@ -1128,20 +1271,24 @@ class Handler(BaseHTTPRequestHandler):
                     lambda e: e.themed(moves, allow, mt, exclude, force,
                                        fen=fen, level=level))})
             elif path == "/ai_exclude":
-                moves = uci_list(body.get("moves"), 512)
+                fen = check_fen(body)
+                moves, board, red = check_moves(body, fen)
                 level = clamp_int(body.get("level"), 3, LEVEL_MIN, LEVEL_MAX)
-                exclude = uci_list(body.get("exclude"), 64)
+                exclude = filter_legal(uci_list(body.get("exclude"), 64), board, red)
                 mt = adapt_mt(level, moves)
                 self._json({"ok": True, **engine_call(
                     lambda e: e.excluding(moves, exclude, mt, fen=fen, level=level))})
             elif path == "/analyze":
-                moves = uci_list(body.get("moves"), 512)
+                fen = check_fen(body)
+                moves, _board, _red = check_moves(body, fen)
                 level = clamp_int(body.get("level"), 3, LEVEL_MIN, LEVEL_MAX)
                 mt = clamp_int(body.get("movetime"), 2500, MOVETIME_MIN, MOVETIME_MAX)
                 self._json({"ok": True, **engine_call(
                     lambda e: e.analyze(moves, mt, fen=fen, level=level))})
             else:
                 self._json({"ok": False, "error": "not found"}, 404)
+        except BadRequest as ex:
+            self._json(ex.payload(), 400)
         except Exception as ex:
             self._json({"ok": False, "error": str(ex)}, 500)
 
